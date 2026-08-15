@@ -1,4 +1,4 @@
-"""End-to-end orchestration: client data in, saturation curves out."""
+"""End-to-end orchestration: client data in, two posterior products out."""
 
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ from mmm_saturation.data_loader import (
     prepare_client_dataframe,
     read_client_csv,
 )
+from mmm_saturation.decomposition import (
+    extract_historical_kpi_decomposition,
+    save_historical_kpi_decomposition,
+)
+from mmm_saturation.diagnostics import save_diagnostics, validate_convergence
 from mmm_saturation.mock_data import generate_mock_marketing_data
 from mmm_saturation.model import train_meridian_model
 from mmm_saturation.saturation import (
@@ -26,24 +31,48 @@ logger = logging.getLogger(__name__)
 
 def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     """Shared core: validated dataframe -> trained model -> CSV outputs."""
+    logger.info("Phase 1/6: validating client data.")
     prepared = prepare_client_dataframe(df, config)
+    logger.info("Phase 2/6: building Meridian input data.")
     input_data = load_meridian_input_data(prepared, config)
+    logger.info("Phase 3/6: training Meridian model.")
     mmm = train_meridian_model(input_data, config)
 
+    logger.info("Phase 4/6: validating posterior convergence.")
+    diagnostics_df = validate_convergence(
+        mmm,
+        max_rhat=config.max_rhat,
+        min_ess=config.min_ess,
+    )
+
+    logger.info("Phase 5/6: extracting historical KPI decomposition.")
+    decomposition_df = extract_historical_kpi_decomposition(mmm)
+    decomposition_path = save_historical_kpi_decomposition(decomposition_df, config)
+
+    logger.info("Phase 6/6: extracting spend-response outputs.")
     hill_params_df = extract_hill_posterior_parameters(mmm)
     response_curves_df = extract_saturation_response_curves(
         mmm,
         spend_multipliers=config.spend_multipliers,
     )
     output_paths = save_saturation_outputs(response_curves_df, hill_params_df, config)
+    diagnostics_path = save_diagnostics(
+        diagnostics_df,
+        config.output_dir,
+        config.diagnostics_csv,
+    )
 
     return {
         "input_data": prepared,
         "model": mmm,
+        "decomposition": decomposition_df,
         "response_curves": response_curves_df,
         "hill_parameters": hill_params_df,
+        "diagnostics": diagnostics_df,
         "response_curves_path": output_paths["response_curves_path"],
         "hill_parameters_path": output_paths["hill_parameters_path"],
+        "decomposition_path": decomposition_path,
+        "diagnostics_path": diagnostics_path,
     }
 
 
@@ -54,7 +83,8 @@ def run_from_dataframe(
     """
     Run the pipeline on an in-memory client dataframe.
 
-    Primary entry point for notebooks.
+    Convenience entry point for automated runs. The notebook calls the same
+    underlying stage functions explicitly so intermediate objects are visible.
     """
     config = config or PipelineConfig()
     logger.info("Starting pipeline from dataframe (%s rows).", len(df))

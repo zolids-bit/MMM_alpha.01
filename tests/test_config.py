@@ -1,0 +1,101 @@
+import unittest
+from types import SimpleNamespace
+
+import arviz as az
+import numpy as np
+
+from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
+from mmm_saturation.diagnostics import ConvergenceError, validate_convergence
+from mmm_saturation.model import build_model_spec
+
+
+class DataSchemaTest(unittest.TestCase):
+    def test_custom_channels_drive_meridian_column_maps(self):
+        channels = (
+            MediaChannel("TikTok", "tiktok_impressions", "tiktok_spend"),
+            MediaChannel("Lazada", "lazada_clicks", "lazada_spend"),
+        )
+        schema = DataSchema(channels=channels, controls=())
+
+        self.assertEqual(schema.media_columns, ("tiktok_impressions", "lazada_clicks"))
+        self.assertEqual(schema.media_spend_columns, ("tiktok_spend", "lazada_spend"))
+        self.assertEqual(
+            schema.media_to_channel(),
+            {"tiktok_impressions": "TikTok", "lazada_clicks": "Lazada"},
+        )
+
+    def test_default_model_settings_are_convergence_ready(self):
+        config = PipelineConfig()
+
+        self.assertEqual(config.n_chains, 4)
+        self.assertEqual(config.n_knots, 26)
+        self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
+        self.assertEqual(build_model_spec(config).knots, 26)
+
+    def test_custom_schema_and_prior_knobs_survive_into_config(self):
+        schema = DataSchema(
+            kpi="orders",
+            kpi_type="revenue",
+            controls=("promo_index", "price_index"),
+            channels=(MediaChannel("TikTok", "tiktok_impressions", "tiktok_spend"),),
+        )
+        prior = object()
+        config = PipelineConfig(
+            schema=schema,
+            media_prior_type="contribution",
+            media_effects_dist="normal",
+            max_lag=4,
+            prior=prior,
+        )
+
+        self.assertEqual(config.schema.kpi, "orders")
+        self.assertEqual(config.schema.kpi_type, "revenue")
+        self.assertEqual(config.schema.controls, ("promo_index", "price_index"))
+        self.assertEqual(config.media_prior_type, "contribution")
+        self.assertEqual(config.media_effects_dist, "normal")
+        self.assertEqual(config.max_lag, 4)
+        self.assertIs(config.prior, prior)
+
+    def test_build_model_spec_uses_config_prior_knobs(self):
+        config = PipelineConfig(
+            media_prior_type="contribution",
+            media_effects_dist="normal",
+            max_lag=4,
+            n_knots=13,
+        )
+        model_spec = build_model_spec(config)
+
+        self.assertEqual(model_spec.media_prior_type, "contribution")
+        self.assertEqual(model_spec.media_effects_dist, "normal")
+        self.assertEqual(model_spec.max_lag, 4)
+        self.assertEqual(model_spec.knots, 13)
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_convergence_gate_accepts_well_mixed_draws(self):
+        draws = np.random.default_rng(42).normal(size=(4, 1000))
+        mmm = SimpleNamespace(inference_data=az.from_dict(posterior={"beta": draws}))
+
+        diagnostics = validate_convergence(mmm)
+
+        self.assertEqual(diagnostics["Parameter"].tolist(), ["beta"])
+
+    def test_convergence_gate_accepts_fixed_parameters_with_nan_rhat(self):
+        draws = np.ones((4, 1000))
+        mmm = SimpleNamespace(inference_data=az.from_dict(posterior={"fixed": draws}))
+
+        diagnostics = validate_convergence(mmm)
+
+        self.assertEqual(diagnostics.loc[0, "sd"], 0)
+        self.assertTrue(np.isnan(diagnostics.loc[0, "r_hat"]))
+
+    def test_convergence_gate_rejects_one_chain(self):
+        draws = np.random.default_rng(42).normal(size=(1, 1000))
+        mmm = SimpleNamespace(inference_data=az.from_dict(posterior={"beta": draws}))
+
+        with self.assertRaises(ConvergenceError):
+            validate_convergence(mmm)
+
+
+if __name__ == "__main__":
+    unittest.main()

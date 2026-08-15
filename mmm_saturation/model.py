@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 
 from meridian.model import model as meridian_model
 from meridian.model import prior_distribution
@@ -13,16 +15,27 @@ from mmm_saturation.config import PipelineConfig
 logger = logging.getLogger(__name__)
 
 
-def build_model_spec() -> spec.ModelSpec:
-    """Configure Meridian with LogNormal ROI priors and Hill saturation."""
-    prior = prior_distribution.PriorDistribution()
+def _log_sampling_progress(stop: threading.Event, interval_seconds: float) -> None:
+    """Report elapsed time while Meridian's blocking sampler is running."""
+    started = time.monotonic()
+    while not stop.wait(interval_seconds):
+        logger.info(
+            "Posterior sampling still running (elapsed %.1f minutes).",
+            (time.monotonic() - started) / 60,
+        )
+
+
+def build_model_spec(config: PipelineConfig) -> spec.ModelSpec:
+    """Configure Meridian with client-overridable priors and Hill saturation."""
+    prior = config.prior if config.prior is not None else prior_distribution.PriorDistribution()
     return spec.ModelSpec(
         prior=prior,
-        media_effects_dist="log_normal",
-        media_prior_type="roi",
+        media_effects_dist=config.media_effects_dist,
+        media_prior_type=config.media_prior_type,
         saturation_spec="hill",
         adstock_decay_spec="geometric",
-        max_lag=8,
+        max_lag=config.max_lag,
+        knots=config.n_knots,
     )
 
 
@@ -33,23 +46,46 @@ def train_meridian_model(
     """Initialize Meridian and draw posterior samples with NUTS."""
     mmm = meridian_model.Meridian(
         input_data=input_data,
-        model_spec=build_model_spec(),
+        model_spec=build_model_spec(config),
     )
 
+    logger.info("Prior sampling started: draws=%s", config.n_prior)
+    mmm.sample_prior(config.n_prior, seed=config.random_seed)
+    logger.info("Prior sampling complete.")
+
     logger.info(
-        "Posterior sampling: chains=%s adapt=%s burnin=%s keep=%s",
+        "Posterior sampling started: chains=%s adapt=%s burnin=%s keep=%s",
         config.n_chains,
         config.n_adapt,
         config.n_burnin,
         config.n_keep,
     )
-    mmm.sample_posterior(
-        n_chains=config.n_chains,
-        n_adapt=config.n_adapt,
-        n_burnin=config.n_burnin,
-        n_keep=config.n_keep,
-        max_tree_depth=config.max_tree_depth,
-        seed=config.random_seed,
+    logger.info(
+        "Meridian does not expose draw-level progress; elapsed time will be reported."
     )
+    stop = threading.Event()
+    progress_thread = None
+    if config.progress_interval_seconds > 0:
+        progress_thread = threading.Thread(
+            target=_log_sampling_progress,
+            args=(stop, config.progress_interval_seconds),
+            daemon=True,
+        )
+        progress_thread.start()
+
+    try:
+        mmm.sample_posterior(
+            n_chains=config.n_chains,
+            n_adapt=config.n_adapt,
+            n_burnin=config.n_burnin,
+            n_keep=config.n_keep,
+            max_tree_depth=config.max_tree_depth,
+            seed=config.random_seed,
+        )
+    finally:
+        stop.set()
+        if progress_thread is not None:
+            progress_thread.join()
+
     logger.info("Posterior sampling complete.")
     return mmm

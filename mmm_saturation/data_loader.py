@@ -20,6 +20,9 @@ class DataValidationError(ValueError):
 def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
     """Ensure the client file has the columns and structure Meridian expects."""
     schema = config.schema
+    if not schema.channels:
+        raise DataValidationError("Configure at least one media channel.")
+
     missing = [col for col in schema.required_columns if col not in df.columns]
     if missing:
         raise DataValidationError(
@@ -36,6 +39,17 @@ def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
     for col in schema.media_columns + schema.media_spend_columns:
         if (df[col] < 0).any():
             raise DataValidationError(f"Column '{col}' must be non-negative.")
+
+    unusable_channels = [
+        channel.name
+        for channel in schema.channels
+        if df[channel.spend].sum() == 0 or df[channel.media].nunique(dropna=False) <= 1
+    ]
+    if unusable_channels:
+        raise DataValidationError(
+            "Remove zero-spend or zero-variance channels before fitting: "
+            f"{unusable_channels}"
+        )
 
     n_geos = df[schema.geo].nunique()
     n_dates = df[schema.date].nunique()
@@ -111,7 +125,7 @@ def load_meridian_input_data(
     loader = load.DataFrameDataLoader(
         df=df,
         coord_to_columns=coord_to_columns,
-        kpi_type="non_revenue",
+        kpi_type=schema.kpi_type,
         media_to_channel=schema.media_to_channel(),
         media_spend_to_channel=schema.media_spend_to_channel(),
     )

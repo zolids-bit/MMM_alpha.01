@@ -8,6 +8,7 @@ __pycache__/
 # Generated pipeline artifacts
 data/input/*.csv
 data/output/*.csv
+data/output/plots/
 
 # IDE / OS
 .idea/

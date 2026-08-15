@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+
+
+@dataclass(frozen=True)
+class MediaChannel:
+    """Client column mapping for one paid-media channel."""
+
+    name: str
+    media: str
+    spend: str
 
 
 @dataclass(frozen=True)
@@ -20,16 +30,14 @@ class DataSchema:
     geo: str = "geo"
     kpi: str = "kpi_conversions"
     population: str = "population"
-
-    google_spend: str = "google_ads_spend"
-    google_impressions: str = "google_ads_impressions"
-    meta_spend: str = "meta_bm_spend"
-    meta_impressions: str = "meta_bm_impressions"
+    # Meridian: "non_revenue" (orders, leads, …) or "revenue".
+    kpi_type: str = "non_revenue"
 
     controls: tuple[str, ...] = ("control_discount_rate", "control_seasonality_index")
-
-    channel_google: str = "Google Ads"
-    channel_meta: str = "Meta BM"
+    channels: tuple[MediaChannel, ...] = (
+        MediaChannel("Google Ads", "google_ads_impressions", "google_ads_spend"),
+        MediaChannel("Meta BM", "meta_bm_impressions", "meta_bm_spend"),
+    )
 
     @property
     def required_columns(self) -> tuple[str, ...]:
@@ -37,32 +45,24 @@ class DataSchema:
             self.date,
             self.geo,
             self.kpi,
-            self.google_spend,
-            self.google_impressions,
-            self.meta_spend,
-            self.meta_impressions,
+            *self.media_columns,
+            *self.media_spend_columns,
             *self.controls,
         )
 
     @property
-    def media_columns(self) -> tuple[str, str]:
-        return (self.google_impressions, self.meta_impressions)
+    def media_columns(self) -> tuple[str, ...]:
+        return tuple(channel.media for channel in self.channels)
 
     @property
-    def media_spend_columns(self) -> tuple[str, str]:
-        return (self.google_spend, self.meta_spend)
+    def media_spend_columns(self) -> tuple[str, ...]:
+        return tuple(channel.spend for channel in self.channels)
 
     def media_to_channel(self) -> dict[str, str]:
-        return {
-            self.google_impressions: self.channel_google,
-            self.meta_impressions: self.channel_meta,
-        }
+        return {channel.media: channel.name for channel in self.channels}
 
     def media_spend_to_channel(self) -> dict[str, str]:
-        return {
-            self.google_spend: self.channel_google,
-            self.meta_spend: self.channel_meta,
-        }
+        return {channel.spend: channel.name for channel in self.channels}
 
 
 @dataclass
@@ -73,11 +73,24 @@ class PipelineConfig:
     random_seed: int = 42
 
     # MCMC (Meridian v1.7+: n_adapt, n_burnin, n_keep).
-    n_chains: int = 2
-    n_adapt: int = 500
-    n_burnin: int = 500
-    n_keep: int = 1000
+    n_prior: int = 500
+    n_chains: int = 4
+    n_adapt: int = 1000
+    n_burnin: int = 1000
+    n_keep: int = 2000
     max_tree_depth: int = 10
+    # Reduce weekly time-effect overparameterization (104 weeks -> 26 knots).
+    n_knots: int = 26
+    progress_interval_seconds: float = 30.0
+    max_rhat: float = 1.1
+    min_ess: float = 400
+
+    # Meridian model knobs (override per client when needed).
+    media_prior_type: str = "roi"
+    media_effects_dist: str = "log_normal"
+    max_lag: int = 8
+    # Optional PriorDistribution. Prefer build_media_priors() for client beliefs.
+    prior: Any | None = None
 
     # Spend grid: 0%–200% of historical spend in 10% steps.
     spend_multipliers: tuple[float, ...] = field(
@@ -88,14 +101,17 @@ class PipelineConfig:
     output_dir: Path = Path("data/output")
     response_curves_csv: str = "saturation_response_curves.csv"
     hill_params_csv: str = "hill_posterior_parameters.csv"
+    decomposition_csv: str = "historical_kpi_decomposition.csv"
+    diagnostics_csv: str = "model_diagnostics.csv"
 
     # Mock-data settings (demo / development only).
+    # Mid-market SEA online retailer across unequal city markets.
     mock_n_weeks: int = 104
     mock_geos: tuple[str, ...] = (
-        "Region_1",
-        "Region_2",
-        "Region_3",
-        "Region_4",
-        "Region_5",
+        "Jakarta",
+        "Surabaya",
+        "Bandung",
+        "Medan",
+        "Bali",
     )
     mock_start_date: str = "2024-01-01"

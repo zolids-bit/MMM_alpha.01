@@ -1,14 +1,15 @@
-"""Extract Hill parameters and Tableau-ready saturation curve tables."""
+"""Extract Hill parameters and saturation curve tables."""
 
 from __future__ import annotations
 
 import logging
+import warnings
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 import pandas as pd
-from meridian.analysis.analyzer import Analyzer, get_central_tendency_and_ci
+from meridian.analysis.analyzer import get_central_tendency_and_ci
 from meridian.model import model as meridian_model
 
 from mmm_saturation.config import PipelineConfig
@@ -55,21 +56,37 @@ def extract_saturation_response_curves(
     spend_multipliers: Sequence[float],
 ) -> pd.DataFrame:
     """
-    Build saturation curve table for Tableau.
+    Build saturation curve table: incremental conversions vs spend.
 
-    Output columns:
+    Uses Meridian ``Analyzer.response_curves`` once. Columns:
       Channel, Spend_Level, Spend_Amount,
       Expected_KPI_Response_P05, Expected_KPI_Response_P50, Expected_KPI_Response_P95
+
+    Note: Meridian ``response_curves`` returns mean / CI_lo / CI_hi at
+    confidence_level=0.90. We store them as P05 / P50 / P95 for a flat CSV
+    schema, but P50 is the posterior **mean**, not the median.
     """
+    from meridian.analysis.analyzer import Analyzer
+
     analyzer = Analyzer(mmm)
     multipliers = list(spend_multipliers)
 
-    response_ds = analyzer.response_curves(
-        spend_multipliers=multipliers,
-        use_posterior=True,
-        use_kpi=True,
-        confidence_level=0.90,
-    )
+    # Meridian loops spend multipliers internally; TF logs noisy retracing
+    # messages. Harmless — temporarily raise the TF logger level for this call.
+    tf_logger = logging.getLogger("tensorflow")
+    previous_level = tf_logger.level
+    tf_logger.setLevel(logging.ERROR)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            response_ds = analyzer.response_curves(
+                spend_multipliers=multipliers,
+                use_posterior=True,
+                use_kpi=True,
+                confidence_level=0.90,
+            )
+    finally:
+        tf_logger.setLevel(previous_level)
 
     channels = list(response_ds.coords["channel"].values)
     rows: list[dict[str, object]] = []
@@ -77,6 +94,7 @@ def extract_saturation_response_curves(
     for mult_idx, multiplier in enumerate(multipliers):
         for ch_idx, channel in enumerate(channels):
             spend_amount = float(response_ds["spend"].values[mult_idx, ch_idx])
+            # Meridian metric order: mean, ci_lo, ci_hi
             inc = response_ds["incremental_outcome"].values[mult_idx, ch_idx, :]
             rows.append(
                 {
@@ -90,44 +108,8 @@ def extract_saturation_response_curves(
             )
 
     df = pd.DataFrame(rows)
-    df = _refine_posterior_quantiles(analyzer, df, multipliers, channels)
     logger.info("Built saturation curve table (%s rows).", len(df))
     return df
-
-
-def _refine_posterior_quantiles(
-    analyzer: Analyzer,
-    curve_df: pd.DataFrame,
-    multipliers: Sequence[float],
-    channels: Sequence[str],
-) -> pd.DataFrame:
-    """Recompute P05/P50/P95 from posterior draws at key spend levels."""
-    refined = curve_df.copy()
-
-    for multiplier in multipliers:
-        if multiplier == 0.0:
-            continue
-
-        inc_tensor = analyzer.incremental_outcome(
-            use_posterior=True,
-            scaling_factor0=0.0,
-            scaling_factor1=multiplier,
-            aggregate_geos=True,
-            aggregate_times=True,
-            inverse_transform_outcome=True,
-            use_kpi=True,
-            include_non_paid_channels=False,
-        )
-        flat = np.asarray(inc_tensor).reshape(-1, np.asarray(inc_tensor).shape[-1])
-
-        for ch_idx, channel in enumerate(channels):
-            samples = flat[:, ch_idx]
-            mask = (refined["Channel"] == channel) & (refined["Spend_Level"] == multiplier)
-            refined.loc[mask, "Expected_KPI_Response_P05"] = np.quantile(samples, 0.05)
-            refined.loc[mask, "Expected_KPI_Response_P50"] = np.quantile(samples, 0.50)
-            refined.loc[mask, "Expected_KPI_Response_P95"] = np.quantile(samples, 0.95)
-
-    return refined
 
 
 def save_saturation_outputs(
@@ -135,7 +117,7 @@ def save_saturation_outputs(
     hill_params_df: pd.DataFrame,
     config: PipelineConfig,
 ) -> dict[str, Path]:
-    """Write Tableau-ready CSV files."""
+    """Write CSV files for Tableau / further analysis."""
     config.output_dir.mkdir(parents=True, exist_ok=True)
 
     response_path = config.output_dir / config.response_curves_csv

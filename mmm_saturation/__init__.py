@@ -1,11 +1,30 @@
-"""Meridian MMM saturation curve pipeline for Google Ads and Meta BM."""
+"""Google Meridian MMM contribution and spend-response pipeline."""
 
-from mmm_saturation.config import DataSchema, PipelineConfig
+from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
+from mmm_saturation.decomposition import extract_historical_kpi_decomposition
 from mmm_saturation.pipeline import run_from_client_csv, run_from_dataframe, run_mock_pipeline
+from mmm_saturation.priors import (
+    ChannelMediaPrior,
+    ChannelRoiPrior,
+    ControlPrior,
+    PriorBelief,
+    PriorConfigError,
+    build_media_priors,
+    build_roi_prior,
+)
 
 __all__ = [
+    "ChannelMediaPrior",
+    "ChannelRoiPrior",
+    "ControlPrior",
     "DataSchema",
+    "MediaChannel",
     "PipelineConfig",
+    "PriorBelief",
+    "PriorConfigError",
+    "build_media_priors",
+    "build_roi_prior",
+    "extract_historical_kpi_decomposition",
     "run_from_client_csv",
     "run_from_dataframe",
     "run_mock_pipeline",
