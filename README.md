@@ -181,7 +181,14 @@ prior = build_media_priors(
             slope=PriorBelief(mean=1.3, sd=0.2),
         ),
     ],
-    controls=[ControlPrior("promotion", mean=1.0, sd=2.0)],
+    controls=[
+        ControlPrior(
+            "promotion",
+            mean=1.0,
+            sd=2.0,
+            geo_sd=0.5,
+        ),
+    ],
 )
 config = PipelineConfig(
     schema=schema,
@@ -197,19 +204,27 @@ can both be modeled, but do not silently mix units within a channel.
 
 Priors are beliefs, not truth. Customize them only from lift tests, previous
 models, or defensible domain knowledge; otherwise leave `prior=None` and use
-Meridian defaults.
+Meridian defaults. `build_media_priors()` is the client-friendly entry point
+for all of the channel and control settings below.
 
 - **ROI (`roi_m`)**: expected incremental KPI or revenue per spend. Positive
   mean/sd or low/high range; ranges contain 95% prior mass.
-- **Adstock (`alpha_m`)**: carryover. Higher values mean longer memory.
+- **Memory/carryover (`adstock_alpha` → `alpha_m`)**: higher values mean media
+  persists longer.
   Mean/sd maps to a Beta prior; low/high defines a Uniform prior inside `(0, 1)`.
-- **Hill `ec_m`**: half-saturation point. Lower values imply earlier saturation.
+- **Saturation knee (`ec` → `ec_m`)**: half-saturation point. Lower values imply
+  earlier saturation.
   Positive mean/sd or a 95%-mass low/high range.
-- **Hill `slope_m`**: curve steepness around the saturation knee. Positive
-  mean/sd or a 95%-mass low/high range.
-- **Controls (`gamma_c`)**: mean and uncertainty of the control coefficient on
-  Meridian's model scale. A larger `sd` allows a stronger positive or negative
-  effect. Optional `geo_sd` sets `xi_c`, the coefficient variation across geos.
+- **Saturation shape (`slope` → `slope_m`)**: curve steepness around the knee.
+  Use positive mean/sd or a 95%-mass low/high range.
+- **Controls**: `mean` and `sd` describe the average control effect and its
+  uncertainty on Meridian's model scale. Optional `geo_sd` sets `xi_c`, the
+  amount that the control coefficient can vary across geos.
+
+Meridian still estimates geo-specific media effects (`beta_gm`) and baseline
+geo effects (`tau_g`) through its hierarchy. Do not provide manual values for
+each geo; this helper intentionally accepts channel-level beliefs plus optional
+control `geo_sd`, not geo-by-geo parameter arrays.
 
 Names must match `DataSchema.channels` and `DataSchema.controls`. Omitted
 parameters keep Meridian defaults. For backward compatibility, ROI-only code
