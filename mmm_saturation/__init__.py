@@ -3,6 +3,7 @@
 from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
 from mmm_saturation.decomposition import extract_historical_kpi_decomposition
 from mmm_saturation.mroi import extract_channel_mroi
+from mmm_saturation.optimization import extract_optimal_budget_allocation
 from mmm_saturation.pipeline import run_from_client_csv, run_from_dataframe, run_mock_pipeline
 from mmm_saturation.priors import (
     ChannelMediaPrior,
@@ -27,6 +28,7 @@ __all__ = [
     "build_roi_prior",
     "extract_channel_mroi",
     "extract_historical_kpi_decomposition",
+    "extract_optimal_budget_allocation",
     "run_from_client_csv",
     "run_from_dataframe",
     "run_mock_pipeline",

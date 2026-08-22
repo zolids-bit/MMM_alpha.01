@@ -108,6 +108,7 @@ class PipelineConfig:
     hill_params_csv: str = "hill_posterior_parameters.csv"
     decomposition_csv: str = "historical_kpi_decomposition.csv"
     mroi_csv: str = "channel_mroi.csv"
+    optimization_csv: str = "optimal_budget_allocation.csv"
     diagnostics_csv: str = "model_diagnostics.csv"
 
     # Mock-data settings (demo / development only).
