@@ -11,6 +11,7 @@ from meridian.model import prior_distribution
 from meridian.model import spec
 
 from mmm_saturation.config import PipelineConfig
+from mmm_saturation.device import configure_compute_device
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ def train_meridian_model(
     config: PipelineConfig,
 ) -> meridian_model.Meridian:
     """Initialize Meridian and draw posterior samples with NUTS."""
+    configure_compute_device(
+        prefer_gpu=config.prefer_gpu,
+        require_gpu=config.require_gpu,
+    )
     mmm = meridian_model.Meridian(
         input_data=input_data,
         model_spec=build_model_spec(config),

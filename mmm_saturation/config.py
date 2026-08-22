@@ -84,6 +84,9 @@ class PipelineConfig:
     progress_interval_seconds: float = 30.0
     max_rhat: float = 1.1
     min_ess: float = 400
+    # Use a CUDA GPU when TensorFlow can see one. Native Windows cannot.
+    prefer_gpu: bool = True
+    require_gpu: bool = False
 
     # Meridian model knobs (override per client when needed).
     media_prior_type: str = "roi"
@@ -102,6 +105,7 @@ class PipelineConfig:
     response_curves_csv: str = "saturation_response_curves.csv"
     hill_params_csv: str = "hill_posterior_parameters.csv"
     decomposition_csv: str = "historical_kpi_decomposition.csv"
+    mroi_csv: str = "channel_mroi.csv"
     diagnostics_csv: str = "model_diagnostics.csv"
 
     # Mock-data settings (demo / development only).

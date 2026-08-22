@@ -1,0 +1,3 @@
+# Linux / WSL2 CUDA overlay. Do not install this in a native Windows venv.
+# TensorFlow 2.11+ has no official Windows CUDA wheels; Meridian 1.7 needs TF 2.20+.
+google-meridian[and-cuda]>=1.7.0

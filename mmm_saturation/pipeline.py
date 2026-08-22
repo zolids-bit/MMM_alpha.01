@@ -1,4 +1,4 @@
-"""End-to-end orchestration: client data in, two posterior products out."""
+"""End-to-end orchestration: client data in, posterior products out."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from mmm_saturation.decomposition import (
 from mmm_saturation.diagnostics import save_diagnostics, validate_convergence
 from mmm_saturation.mock_data import generate_mock_marketing_data
 from mmm_saturation.model import train_meridian_model
+from mmm_saturation.mroi import extract_channel_mroi, save_channel_mroi
 from mmm_saturation.saturation import (
     extract_hill_posterior_parameters,
     extract_saturation_response_curves,
@@ -31,25 +32,29 @@ logger = logging.getLogger(__name__)
 
 def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     """Shared core: validated dataframe -> trained model -> CSV outputs."""
-    logger.info("Phase 1/6: validating client data.")
+    logger.info("Phase 1/7: validating client data.")
     prepared = prepare_client_dataframe(df, config)
-    logger.info("Phase 2/6: building Meridian input data.")
+    logger.info("Phase 2/7: building Meridian input data.")
     input_data = load_meridian_input_data(prepared, config)
-    logger.info("Phase 3/6: training Meridian model.")
+    logger.info("Phase 3/7: training Meridian model.")
     mmm = train_meridian_model(input_data, config)
 
-    logger.info("Phase 4/6: validating posterior convergence.")
+    logger.info("Phase 4/7: validating posterior convergence.")
     diagnostics_df = validate_convergence(
         mmm,
         max_rhat=config.max_rhat,
         min_ess=config.min_ess,
     )
 
-    logger.info("Phase 5/6: extracting historical KPI decomposition.")
+    logger.info("Phase 5/7: extracting historical KPI decomposition.")
     decomposition_df = extract_historical_kpi_decomposition(mmm)
     decomposition_path = save_historical_kpi_decomposition(decomposition_df, config)
 
-    logger.info("Phase 6/6: extracting spend-response outputs.")
+    logger.info("Phase 6/7: extracting channel mROI.")
+    mroi_df = extract_channel_mroi(mmm)
+    mroi_path = save_channel_mroi(mroi_df, config)
+
+    logger.info("Phase 7/7: extracting spend-response outputs.")
     hill_params_df = extract_hill_posterior_parameters(mmm)
     response_curves_df = extract_saturation_response_curves(
         mmm,
@@ -66,12 +71,14 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
         "input_data": prepared,
         "model": mmm,
         "decomposition": decomposition_df,
+        "mroi": mroi_df,
         "response_curves": response_curves_df,
         "hill_parameters": hill_params_df,
         "diagnostics": diagnostics_df,
         "response_curves_path": output_paths["response_curves_path"],
         "hill_parameters_path": output_paths["hill_parameters_path"],
         "decomposition_path": decomposition_path,
+        "mroi_path": mroi_path,
         "diagnostics_path": diagnostics_path,
     }
 

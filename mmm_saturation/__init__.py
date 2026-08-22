@@ -2,6 +2,7 @@
 
 from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
 from mmm_saturation.decomposition import extract_historical_kpi_decomposition
+from mmm_saturation.mroi import extract_channel_mroi
 from mmm_saturation.pipeline import run_from_client_csv, run_from_dataframe, run_mock_pipeline
 from mmm_saturation.priors import (
     ChannelMediaPrior,
@@ -24,6 +25,7 @@ __all__ = [
     "PriorConfigError",
     "build_media_priors",
     "build_roi_prior",
+    "extract_channel_mroi",
     "extract_historical_kpi_decomposition",
     "run_from_client_csv",
     "run_from_dataframe",

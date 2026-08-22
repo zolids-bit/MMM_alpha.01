@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-CLI entry point: client CSV in -> contribution and spend-response CSVs out.
+CLI entry point: client CSV in -> contribution, mROI, and response CSVs out.
 
 Examples (with ./.venv activated):
     python run_pipeline.py --input data/input/client_data.csv
@@ -20,7 +20,7 @@ from mmm_saturation.pipeline import run_from_client_csv, run_mock_pipeline
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Train a Meridian MMM and export its two decision products.",
+        description="Train a Meridian MMM and export its decision products.",
     )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
@@ -38,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=Path("data/output"),
-        help="Directory for contribution and spend-response CSV exports.",
+        help="Directory for contribution, mROI, and spend-response CSV exports.",
     )
     parser.add_argument("--chains", type=int, default=4)
     parser.add_argument("--prior-draws", type=int, default=500)
@@ -53,6 +53,16 @@ def _build_parser() -> argparse.ArgumentParser:
         default=30,
         help="Seconds between elapsed-time updates; use 0 to disable.",
     )
+    parser.add_argument(
+        "--require-gpu",
+        action="store_true",
+        help="Fail if TensorFlow cannot see a CUDA GPU.",
+    )
+    parser.add_argument(
+        "--cpu",
+        action="store_true",
+        help="Force CPU even if a GPU is visible.",
+    )
     return parser
 
 
@@ -62,7 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s | %(levelname)s | %(message)s",
     )
 
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.cpu and args.require_gpu:
+        parser.error("--cpu and --require-gpu cannot be used together")
     config = PipelineConfig(
         random_seed=args.seed,
         n_prior=args.prior_draws,
@@ -73,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         n_knots=args.knots,
         output_dir=args.output_dir,
         progress_interval_seconds=args.progress_interval,
+        prefer_gpu=not args.cpu,
+        require_gpu=args.require_gpu,
     )
 
     if args.mock:
@@ -86,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nRows exported: {len(curves)}")
     print(f"Spend response: {results['response_curves_path']}")
     print(f"Contribution decomposition: {results['decomposition_path']}")
+    print(f"Channel mROI: {results['mroi_path']}")
     print(f"Hill params: {results['hill_parameters_path']}")
     print(f"Diagnostics: {results['diagnostics_path']}")
     return 0
