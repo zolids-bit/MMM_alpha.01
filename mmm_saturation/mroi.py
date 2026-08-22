@@ -14,7 +14,7 @@ from mmm_saturation.config import PipelineConfig
 
 CONFIDENCE_LEVEL = 0.90
 INCREMENTAL_INCREASE = 0.01
-OUTPUT_COLUMNS = (
+NATIONAL_OUTPUT_COLUMNS = (
     "Channel",
     "mROI_Mean",
     "mROI_CI_Lo_90",
@@ -22,14 +22,17 @@ OUTPUT_COLUMNS = (
 )
 
 
-def extract_channel_mroi(mmm: meridian_model.Meridian) -> pd.DataFrame:
+def extract_channel_mroi(
+    mmm: meridian_model.Meridian,
+    aggregate_geos: bool = True,
+) -> pd.DataFrame:
     """Return paid-media next-dollar efficiency at historical spend."""
     analysis = analyzer.Analyzer(mmm)
     draws = np.asarray(
         analysis.marginal_roi(
             incremental_increase=INCREMENTAL_INCREASE,
             use_posterior=True,
-            aggregate_geos=True,
+            aggregate_geos=aggregate_geos,
             use_kpi=True,
         )
     )
@@ -38,15 +41,30 @@ def extract_channel_mroi(mmm: meridian_model.Meridian) -> pd.DataFrame:
         draws[..., : len(channels)],
         confidence_level=CONFIDENCE_LEVEL,
     )
-    return pd.DataFrame(
-        {
-            "Channel": channels,
-            "mROI_Mean": summary[:, 0],
-            "mROI_CI_Lo_90": summary[:, 1],
-            "mROI_CI_Hi_90": summary[:, 2],
-        },
-        columns=OUTPUT_COLUMNS,
-    )
+    if aggregate_geos:
+        return pd.DataFrame(
+            {
+                "Channel": channels,
+                "mROI_Mean": summary[:, 0],
+                "mROI_CI_Lo_90": summary[:, 1],
+                "mROI_CI_Hi_90": summary[:, 2],
+            },
+            columns=NATIONAL_OUTPUT_COLUMNS,
+        )
+
+    rows = []
+    for geo_idx, geo in enumerate(mmm.input_data.geo.values):
+        for channel_idx, channel in enumerate(channels):
+            rows.append(
+                {
+                    "Geo": str(geo),
+                    "Channel": channel,
+                    "mROI_Mean": summary[geo_idx, channel_idx, 0],
+                    "mROI_CI_Lo_90": summary[geo_idx, channel_idx, 1],
+                    "mROI_CI_Hi_90": summary[geo_idx, channel_idx, 2],
+                }
+            )
+    return pd.DataFrame(rows, columns=("Geo", *NATIONAL_OUTPUT_COLUMNS))
 
 
 def save_channel_mroi(mroi_df: pd.DataFrame, config: PipelineConfig) -> Path:

@@ -71,6 +71,8 @@ class PipelineConfig:
 
     schema: DataSchema = field(default_factory=DataSchema)
     random_seed: int = 42
+    # True: national exports. False: one row per geo in major output CSVs.
+    aggregate_geos: bool = True
 
     # MCMC (Meridian v1.7+: n_adapt, n_burnin, n_keep).
     n_prior: int = 500

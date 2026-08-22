@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import xarray as xr
@@ -74,6 +74,71 @@ class HistoricalDecompositionTest(unittest.TestCase):
         )
         self.assertEqual(result.iloc[0]["Expected_KPI_Contribution_Mean"], 100)
         self.assertEqual(result.iloc[2]["Expected_KPI_Contribution_CI_Hi_90"], 23)
+
+    def test_extracts_geo_level_rows_when_not_aggregated(self):
+        metrics = ["mean", "median", "ci_lo", "ci_hi"]
+        channel_values = np.zeros((2, 2, 1, 1, 4))
+        channel_values[1, :, 0, 0, :] = [[10, 10, 8, 12], [20, 20, 17, 23]]
+        channel_summary = xr.Dataset(
+            {
+                "incremental_outcome": (
+                    ("distribution", "geo", "time", "channel", "metric"),
+                    channel_values,
+                )
+            },
+            coords={
+                "distribution": ["prior", "posterior"],
+                "geo": ["Jakarta", "Bali"],
+                "time": ["2024-01-01"],
+                "channel": ["Google Ads"],
+                "metric": metrics,
+            },
+        )
+        baseline_values = np.zeros((2, 2, 1, 4))
+        baseline_values[1, :, 0, :] = [[100, 100, 90, 110], [200, 200, 180, 220]]
+        baseline_summary = xr.Dataset(
+            {
+                "baseline_outcome": (
+                    ("distribution", "geo", "time", "metric"),
+                    baseline_values,
+                )
+            },
+            coords={
+                "distribution": ["prior", "posterior"],
+                "geo": ["Jakarta", "Bali"],
+                "time": ["2024-01-01"],
+                "metric": metrics,
+            },
+        )
+        analysis = SimpleNamespace(
+            summary_metrics=MagicMock(return_value=channel_summary),
+            baseline_summary_metrics=MagicMock(return_value=baseline_summary),
+        )
+        mmm = SimpleNamespace(
+            input_data=SimpleNamespace(
+                get_all_channels=lambda: ["Google Ads"],
+            )
+        )
+
+        with patch(
+            "mmm_saturation.decomposition.analyzer.Analyzer",
+            return_value=analysis,
+        ):
+            result = extract_historical_kpi_decomposition(
+                mmm,
+                aggregate_geos=False,
+            )
+
+        self.assertEqual(result.columns[0], "Geo")
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result["Geo"].unique().tolist(), ["Bali", "Jakarta"])
+        analysis.summary_metrics.assert_called_once_with(
+            aggregate_geos=False,
+            aggregate_times=False,
+            include_non_paid_channels=True,
+            use_kpi=True,
+            confidence_level=0.90,
+        )
 
 
 if __name__ == "__main__":

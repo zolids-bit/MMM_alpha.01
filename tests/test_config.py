@@ -29,6 +29,7 @@ class DataSchemaTest(unittest.TestCase):
 
         self.assertEqual(config.n_chains, 4)
         self.assertEqual(config.n_knots, 26)
+        self.assertTrue(config.aggregate_geos)
         self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
         self.assertEqual(build_model_spec(config).knots, 26)
 

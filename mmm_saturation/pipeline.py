@@ -47,11 +47,17 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     )
 
     logger.info("Phase 5/7: extracting historical KPI decomposition.")
-    decomposition_df = extract_historical_kpi_decomposition(mmm)
+    decomposition_df = extract_historical_kpi_decomposition(
+        mmm,
+        aggregate_geos=config.aggregate_geos,
+    )
     decomposition_path = save_historical_kpi_decomposition(decomposition_df, config)
 
     logger.info("Phase 6/7: extracting channel mROI.")
-    mroi_df = extract_channel_mroi(mmm)
+    mroi_df = extract_channel_mroi(
+        mmm,
+        aggregate_geos=config.aggregate_geos,
+    )
     mroi_path = save_channel_mroi(mroi_df, config)
 
     logger.info("Phase 7/7: extracting spend-response outputs.")
@@ -59,6 +65,7 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     response_curves_df = extract_saturation_response_curves(
         mmm,
         spend_multipliers=config.spend_multipliers,
+        aggregate_geos=config.aggregate_geos,
     )
     output_paths = save_saturation_outputs(response_curves_df, hill_params_df, config)
     diagnostics_path = save_diagnostics(

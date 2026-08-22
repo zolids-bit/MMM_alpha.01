@@ -12,7 +12,7 @@ from mmm_saturation.config import PipelineConfig
 
 SUMMARY_METRICS = ("mean", "ci_lo", "ci_hi")
 CONFIDENCE_LEVEL = 0.90
-OUTPUT_COLUMNS = (
+NATIONAL_OUTPUT_COLUMNS = (
     "Date",
     "Component",
     "Expected_KPI_Contribution_Mean",
@@ -33,9 +33,10 @@ def _posterior_summary_frame(data) -> pd.DataFrame:
 
 def extract_historical_kpi_decomposition(
     mmm: meridian_model.Meridian,
+    aggregate_geos: bool = True,
 ) -> pd.DataFrame:
     """
-    Return weekly national KPI contribution for baseline and every channel.
+    Return weekly KPI contribution for baseline and every channel.
 
     Meridian's baseline keeps controls, geo effects, and time effects at their
     observed values while setting treatment variables to their baseline values.
@@ -46,7 +47,7 @@ def extract_historical_kpi_decomposition(
     channel_names = [str(channel) for channel in mmm.input_data.get_all_channels()]
 
     channel_metrics = analysis.summary_metrics(
-        aggregate_geos=True,
+        aggregate_geos=aggregate_geos,
         aggregate_times=False,
         include_non_paid_channels=True,
         use_kpi=True,
@@ -54,17 +55,17 @@ def extract_historical_kpi_decomposition(
     )
     channels = _posterior_summary_frame(
         channel_metrics["incremental_outcome"].sel(channel=channel_names),
-    ).rename(columns={"time": "Date", "channel": "Component"})
+    ).rename(columns={"geo": "Geo", "time": "Date", "channel": "Component"})
 
     baseline_metrics = analysis.baseline_summary_metrics(
-        aggregate_geos=True,
+        aggregate_geos=aggregate_geos,
         aggregate_times=False,
         use_kpi=True,
         confidence_level=CONFIDENCE_LEVEL,
     )
     baseline = _posterior_summary_frame(
         baseline_metrics["baseline_outcome"],
-    ).rename(columns={"time": "Date"})
+    ).rename(columns={"geo": "Geo", "time": "Date"})
     baseline["Component"] = "Baseline"
 
     result = pd.concat([baseline, channels], ignore_index=True).rename(
@@ -77,10 +78,18 @@ def extract_historical_kpi_decomposition(
     order = {"Baseline": 0, **{name: idx + 1 for idx, name in enumerate(channel_names)}}
     result["_order"] = result["Component"].map(order)
     result["Date"] = result["Date"].astype(str)
+    output_columns = (
+        ("Geo", *NATIONAL_OUTPUT_COLUMNS)
+        if not aggregate_geos
+        else NATIONAL_OUTPUT_COLUMNS
+    )
+    sort_columns = ["Date", "_order"]
+    if not aggregate_geos:
+        sort_columns.insert(0, "Geo")
     return (
-        result.sort_values(["Date", "_order"])
+        result.sort_values(sort_columns)
         .drop(columns="_order")
-        .loc[:, OUTPUT_COLUMNS]
+        .loc[:, output_columns]
         .reset_index(drop=True)
     )
 

@@ -16,6 +16,15 @@ from mmm_saturation.config import PipelineConfig
 
 logger = logging.getLogger(__name__)
 
+RESPONSE_COLUMNS = (
+    "Channel",
+    "Spend_Level",
+    "Spend_Amount",
+    "Expected_KPI_Response_P05",
+    "Expected_KPI_Response_P50",
+    "Expected_KPI_Response_P95",
+)
+
 
 def extract_hill_posterior_parameters(mmm: meridian_model.Meridian) -> pd.DataFrame:
     """
@@ -54,6 +63,7 @@ def extract_hill_posterior_parameters(mmm: meridian_model.Meridian) -> pd.DataFr
 def extract_saturation_response_curves(
     mmm: meridian_model.Meridian,
     spend_multipliers: Sequence[float],
+    aggregate_geos: bool = True,
 ) -> pd.DataFrame:
     """
     Build saturation curve table: incremental conversions vs spend.
@@ -68,8 +78,14 @@ def extract_saturation_response_curves(
     """
     from meridian.analysis.analyzer import Analyzer
 
-    analyzer = Analyzer(mmm)
+    analysis = Analyzer(mmm)
     multipliers = list(spend_multipliers)
+    selected_geos = (
+        [None]
+        if aggregate_geos
+        else [[str(geo)] for geo in mmm.input_data.geo.values]
+    )
+    frames = []
 
     # Meridian loops spend multipliers internally; TF logs noisy retracing
     # messages. Harmless — temporarily raise the TF logger level for this call.
@@ -79,35 +95,49 @@ def extract_saturation_response_curves(
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            response_ds = analyzer.response_curves(
-                spend_multipliers=multipliers,
-                use_posterior=True,
-                use_kpi=True,
-                confidence_level=0.90,
-            )
+            for selected_geo in selected_geos:
+                # Meridian 1.7 response_curves has no aggregate_geos argument.
+                # Selecting one geo per call is the supported geo-level path.
+                response_ds = analysis.response_curves(
+                    spend_multipliers=multipliers,
+                    use_posterior=True,
+                    selected_geos=selected_geo,
+                    use_kpi=True,
+                    confidence_level=0.90,
+                )
+                spend_dim = response_ds["spend"].dims[0]
+                frame = (
+                    response_ds[["spend", "incremental_outcome"]]
+                    .to_dataframe()
+                    .reset_index()
+                    .pivot(
+                        index=[spend_dim, "channel", "spend"],
+                        columns="metric",
+                        values="incremental_outcome",
+                    )
+                    .reset_index()
+                    .rename(
+                        columns={
+                            spend_dim: "Spend_Level",
+                            "channel": "Channel",
+                            "spend": "Spend_Amount",
+                            "ci_lo": "Expected_KPI_Response_P05",
+                            "mean": "Expected_KPI_Response_P50",
+                            "ci_hi": "Expected_KPI_Response_P95",
+                        }
+                    )
+                )
+                frame.columns.name = None
+                if selected_geo is not None:
+                    frame.insert(0, "Geo", selected_geo[0])
+                frames.append(frame)
     finally:
         tf_logger.setLevel(previous_level)
 
-    channels = list(response_ds.coords["channel"].values)
-    rows: list[dict[str, object]] = []
-
-    for mult_idx, multiplier in enumerate(multipliers):
-        for ch_idx, channel in enumerate(channels):
-            spend_amount = float(response_ds["spend"].values[mult_idx, ch_idx])
-            # Meridian metric order: mean, ci_lo, ci_hi
-            inc = response_ds["incremental_outcome"].values[mult_idx, ch_idx, :]
-            rows.append(
-                {
-                    "Channel": channel,
-                    "Spend_Level": multiplier,
-                    "Spend_Amount": spend_amount,
-                    "Expected_KPI_Response_P05": float(inc[1]),
-                    "Expected_KPI_Response_P50": float(inc[0]),
-                    "Expected_KPI_Response_P95": float(inc[2]),
-                }
-            )
-
-    df = pd.DataFrame(rows)
+    output_columns = (
+        ("Geo", *RESPONSE_COLUMNS) if not aggregate_geos else RESPONSE_COLUMNS
+    )
+    df = pd.concat(frames, ignore_index=True).loc[:, output_columns]
     logger.info("Built saturation curve table (%s rows).", len(df))
     return df
 
