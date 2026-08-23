@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-CLI entry point: client CSV in -> contribution, mROI, and response CSVs out.
+CLI entry point: client CSV in -> contribution, mROI, optimization, and response CSVs out.
 
 Examples (with ./.venv activated):
     python run_pipeline.py --input data/input/client_data.csv
@@ -38,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=Path("data/output"),
-        help="Directory for contribution, mROI, and spend-response CSV exports.",
+        help="Directory for contribution, mROI, optimization, and response CSV exports.",
     )
     parser.add_argument("--chains", type=int, default=4)
     parser.add_argument("--prior-draws", type=int, default=500)
@@ -102,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Spend response: {results['response_curves_path']}")
     print(f"Contribution decomposition: {results['decomposition_path']}")
     print(f"Channel mROI: {results['mroi_path']}")
+    print(f"Budget optimization: {results['optimization_path']}")
     print(f"Hill params: {results['hill_parameters_path']}")
     print(f"Diagnostics: {results['diagnostics_path']}")
     return 0
