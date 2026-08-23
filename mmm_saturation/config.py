@@ -65,11 +65,21 @@ class DataSchema:
         return {channel.spend: channel.name for channel in self.channels}
 
 
+@dataclass(frozen=True)
+class OptimizationConfig:
+    """Business constraints for fixed-budget optimization scenarios."""
+
+    target_dates: tuple[str, ...] | None = None
+    target_geo: str | None = None
+    locked_channels: tuple[str, ...] = field(default_factory=tuple)
+
+
 @dataclass
 class PipelineConfig:
     """Runtime settings for ingestion, MCMC, and curve export."""
 
     schema: DataSchema = field(default_factory=DataSchema)
+    optimization: OptimizationConfig = field(default_factory=OptimizationConfig)
     random_seed: int = 42
     # True: national exports. False: one row per geo in major output CSVs.
     aggregate_geos: bool = True

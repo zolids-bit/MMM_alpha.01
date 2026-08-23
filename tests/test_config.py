@@ -4,7 +4,12 @@ from types import SimpleNamespace
 import arviz as az
 import numpy as np
 
-from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
+from mmm_saturation.config import (
+    DataSchema,
+    MediaChannel,
+    OptimizationConfig,
+    PipelineConfig,
+)
 from mmm_saturation.diagnostics import ConvergenceError, validate_convergence
 from mmm_saturation.model import build_model_spec
 
@@ -31,6 +36,7 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(config.n_knots, 26)
         self.assertTrue(config.aggregate_geos)
         self.assertEqual(config.optimization_csv, "optimal_budget_allocation.csv")
+        self.assertEqual(config.optimization, OptimizationConfig())
         self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
         self.assertEqual(build_model_spec(config).knots, 26)
 

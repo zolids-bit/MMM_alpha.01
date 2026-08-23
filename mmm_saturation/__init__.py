@@ -1,6 +1,11 @@
 """Google Meridian MMM contribution and spend-response pipeline."""
 
-from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
+from mmm_saturation.config import (
+    DataSchema,
+    MediaChannel,
+    OptimizationConfig,
+    PipelineConfig,
+)
 from mmm_saturation.decomposition import extract_historical_kpi_decomposition
 from mmm_saturation.mroi import extract_channel_mroi
 from mmm_saturation.optimization import extract_optimal_budget_allocation
@@ -21,6 +26,7 @@ __all__ = [
     "ControlPrior",
     "DataSchema",
     "MediaChannel",
+    "OptimizationConfig",
     "PipelineConfig",
     "PriorBelief",
     "PriorConfigError",

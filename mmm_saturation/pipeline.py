@@ -64,11 +64,7 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     )
     mroi_path = save_channel_mroi(mroi_df, config)
 
-    logger.info("Phase 7/8: extracting optimal budget allocation.")
-    optimization_df = extract_optimal_budget_allocation(mmm)
-    optimization_path = save_optimal_budget_allocation(optimization_df, config)
-
-    logger.info("Phase 8/8: extracting spend-response outputs.")
+    logger.info("Phase 7/8: extracting spend-response outputs.")
     hill_params_df = extract_hill_posterior_parameters(mmm)
     response_curves_df = extract_saturation_response_curves(
         mmm,
@@ -76,6 +72,11 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
         aggregate_geos=config.aggregate_geos,
     )
     output_paths = save_saturation_outputs(response_curves_df, hill_params_df, config)
+
+    logger.info("Phase 8/8: extracting optimal budget allocation.")
+    optimization_df = extract_optimal_budget_allocation(mmm, config)
+    optimization_path = save_optimal_budget_allocation(optimization_df, config)
+
     diagnostics_path = save_diagnostics(
         diagnostics_df,
         config.output_dir,

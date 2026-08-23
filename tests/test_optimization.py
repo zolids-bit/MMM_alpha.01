@@ -2,12 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pandas as pd
 import xarray as xr
 
-from mmm_saturation.config import PipelineConfig
+from mmm_saturation.config import OptimizationConfig, PipelineConfig
 from mmm_saturation.optimization import (
     extract_optimal_budget_allocation,
     save_optimal_budget_allocation,
@@ -16,6 +16,23 @@ from mmm_saturation.optimization import (
 
 class BudgetOptimizationTest(unittest.TestCase):
     def setUp(self):
+        self.input_data = SimpleNamespace(
+            time=SimpleNamespace(
+                values=[
+                    "2024-11-04",
+                    "2024-11-11",
+                    "2024-11-18",
+                    "2024-11-25",
+                    "2024-12-02",
+                    "2024-12-09",
+                ]
+            ),
+            geo=SimpleNamespace(values=["Jakarta", "Bali"]),
+            get_all_paid_channels=MagicMock(
+                return_value=["Google Ads", "Meta BM"]
+            ),
+        )
+        self.mmm = SimpleNamespace(input_data=self.input_data)
         coordinates = {
             "channel": ["Google Ads", "Meta BM"],
             "metric": ["mean", "ci_lo", "ci_hi"],
@@ -41,22 +58,28 @@ class BudgetOptimizationTest(unittest.TestCase):
             coords=coordinates,
         )
 
-    def test_extracts_historical_budget_reallocation(self):
-        optimize = MagicMock(
-            return_value=SimpleNamespace(
-                nonoptimized_data=self.historical,
-                optimized_data=self.optimal,
-            )
+    def _results(self):
+        return SimpleNamespace(
+            nonoptimized_data=self.historical,
+            optimized_data=self.optimal,
         )
-        mmm = object()
 
+    def _extract(self, config, side_effect=None):
+        optimize = MagicMock(
+            return_value=self._results(),
+            side_effect=side_effect,
+        )
         with patch(
             "mmm_saturation.optimization.optimizer.BudgetOptimizer",
             return_value=SimpleNamespace(optimize=optimize),
         ) as budget_optimizer:
-            result = extract_optimal_budget_allocation(mmm)
+            result = extract_optimal_budget_allocation(self.mmm, config)
+        return result, optimize, budget_optimizer
 
-        budget_optimizer.assert_called_once_with(mmm)
+    def test_extracts_full_history_reallocation_by_default(self):
+        result, optimize, budget_optimizer = self._extract(PipelineConfig())
+
+        budget_optimizer.assert_called_once_with(self.mmm)
         optimize.assert_called_once_with(
             fixed_budget=True,
             use_kpi=True,
@@ -65,6 +88,10 @@ class BudgetOptimizationTest(unittest.TestCase):
         self.assertEqual(
             result.columns.tolist(),
             [
+                "Optimization_Period",
+                "Start_Date",
+                "End_Date",
+                "Target_Geo",
                 "Channel",
                 "Historical_Spend",
                 "Optimal_Spend",
@@ -74,12 +101,82 @@ class BudgetOptimizationTest(unittest.TestCase):
                 "KPI_Lift_Pct",
             ],
         )
+        self.assertEqual(result["Optimization_Period"].unique().tolist(), ["Full History"])
+        self.assertEqual(result["Target_Geo"].unique().tolist(), ["All Geos"])
         self.assertEqual(result["Channel"].tolist(), ["Google Ads", "Meta BM"])
         self.assertEqual(result["Historical_Spend"].sum(), result["Optimal_Spend"].sum())
         self.assertAlmostEqual(result.loc[0, "Spend_Change_Pct"], 40.0)
         self.assertAlmostEqual(result.loc[0, "KPI_Lift_Pct"], 25.0)
 
-    def test_saves_tableau_ready_csv(self):
+    def test_runs_one_locked_geo_scenario_per_month(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(
+                target_dates=(
+                    "2024-11-04",
+                    "2024-11-11",
+                    "2024-11-18",
+                    "2024-11-25",
+                    "2024-12-02",
+                    "2024-12-09",
+                ),
+                target_geo="Jakarta",
+                locked_channels=("Meta BM",),
+            )
+        )
+        result, optimize, _ = self._extract(
+            config,
+            side_effect=[self._results(), self._results()],
+        )
+
+        base = {
+            "fixed_budget": True,
+            "use_kpi": True,
+            "use_optimal_frequency": False,
+            "selected_geos": ["Jakarta"],
+            "spend_constraint_lower": [0.3, 0.0],
+            "spend_constraint_upper": [0.3, 0.0],
+        }
+        self.assertEqual(
+            optimize.call_args_list,
+            [
+                call(start_date="2024-11-04", end_date="2024-11-25", **base),
+                call(start_date="2024-12-02", end_date="2024-12-09", **base),
+            ],
+        )
+        self.assertEqual(result["Optimization_Period"].unique().tolist(), ["2024-11", "2024-12"])
+        self.assertEqual(result["Target_Geo"].unique().tolist(), ["Jakarta"])
+
+    def test_rejects_unknown_dates_geo_and_locked_channels(self):
+        cases = (
+            (
+                OptimizationConfig(target_dates=("2024-10-01",)),
+                "target_dates are not in model data",
+            ),
+            (OptimizationConfig(target_geo="Surabaya"), "target_geo"),
+            (
+                OptimizationConfig(locked_channels=("TikTok",)),
+                "locked_channels",
+            ),
+        )
+        for settings, message in cases:
+            with self.subTest(settings=settings):
+                with self.assertRaisesRegex(ValueError, message):
+                    extract_optimal_budget_allocation(
+                        self.mmm,
+                        PipelineConfig(optimization=settings),
+                    )
+
+    def test_rejects_noncontiguous_dates_within_month(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(
+                target_dates=("2024-11-04", "2024-11-18")
+            )
+        )
+
+        with self.assertRaisesRegex(ValueError, "must be contiguous"):
+            extract_optimal_budget_allocation(self.mmm, config)
+
+    def test_saves_client_ready_csv(self):
         dataframe = pd.DataFrame({"Channel": ["Google Ads"]})
         with tempfile.TemporaryDirectory() as directory:
             config = PipelineConfig(output_dir=Path(directory))
