@@ -21,16 +21,18 @@ class MediaChannel:
 @dataclass(frozen=True)
 class DataSchema:
     """
-    Column mapping for client CSV files.
+    Column mapping from a marketing CSV to Meridian.
 
-    Update these if your API export uses different header names.
+    Channel names are display labels only. Meridian does not infer platforms,
+    ad types, or tactics from them. A channel is any independently measured
+    spend series with a volume metric hypothesized to drive the KPI.
     """
 
     date: str = "date"
     geo: str = "geo"
     kpi: str = "kpi_conversions"
     population: str = "population"
-    # Meridian: "non_revenue" (orders, leads, …) or "revenue".
+    # Meridian: "non_revenue" (unit KPI) or "revenue".
     kpi_type: str = "non_revenue"
 
     controls: tuple[str, ...] = ("control_discount_rate", "control_seasonality_index")
@@ -121,8 +123,7 @@ class PipelineConfig:
     optimization_csv: str = "optimal_budget_allocation.csv"
     diagnostics_csv: str = "model_diagnostics.csv"
 
-    # Mock-data settings (demo / development only).
-    # Mid-market SEA online retailer across unequal city markets.
+    # Mock-data settings (demo fixture only; not a recommended channel taxonomy).
     mock_n_weeks: int = 104
     mock_geos: tuple[str, ...] = (
         "Jakarta",

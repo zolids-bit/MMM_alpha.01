@@ -66,7 +66,7 @@ def extract_saturation_response_curves(
     aggregate_geos: bool = True,
 ) -> pd.DataFrame:
     """
-    Build saturation curve table: incremental conversions vs spend.
+    Build saturation curve table: incremental KPI vs spend.
 
     Uses Meridian ``Analyzer.response_curves`` once. Columns:
       Channel, Spend_Level, Spend_Amount,
@@ -147,7 +147,7 @@ def save_saturation_outputs(
     hill_params_df: pd.DataFrame,
     config: PipelineConfig,
 ) -> dict[str, Path]:
-    """Write CSV files for Tableau / further analysis."""
+    """Write CSV files for reporting."""
     config.output_dir.mkdir(parents=True, exist_ok=True)
 
     response_path = config.output_dir / config.response_curves_csv

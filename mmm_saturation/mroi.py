@@ -68,7 +68,7 @@ def extract_channel_mroi(
 
 
 def save_channel_mroi(mroi_df: pd.DataFrame, config: PipelineConfig) -> Path:
-    """Save the Tableau-ready channel mROI table."""
+    """Save the client-ready channel mROI table."""
     config.output_dir.mkdir(parents=True, exist_ok=True)
     path = config.output_dir / config.mroi_csv
     mroi_df.to_csv(path, index=False)
