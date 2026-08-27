@@ -28,6 +28,8 @@ class BudgetOptimizationTest(unittest.TestCase):
                 ]
             ),
             geo=SimpleNamespace(values=["Jakarta", "Bali"]),
+            media_channel=SimpleNamespace(values=["Google Ads"]),
+            rf_channel=SimpleNamespace(values=["Meta BM"]),
             get_all_paid_channels=MagicMock(
                 return_value=["Google Ads", "Meta BM"]
             ),
@@ -93,6 +95,7 @@ class BudgetOptimizationTest(unittest.TestCase):
                 "End_Date",
                 "Target_Geo",
                 "Channel",
+                "Channel_Type",
                 "Historical_Spend",
                 "Optimal_Spend",
                 "Spend_Change_Pct",
@@ -104,6 +107,9 @@ class BudgetOptimizationTest(unittest.TestCase):
         self.assertEqual(result["Optimization_Period"].unique().tolist(), ["Full History"])
         self.assertEqual(result["Target_Geo"].unique().tolist(), ["All Geos"])
         self.assertEqual(result["Channel"].tolist(), ["Google Ads", "Meta BM"])
+        self.assertEqual(
+            result["Channel_Type"].tolist(), ["Paid Media", "Paid RF"]
+        )
         self.assertEqual(result["Historical_Spend"].sum(), result["Optimal_Spend"].sum())
         self.assertAlmostEqual(result.loc[0, "Spend_Change_Pct"], 40.0)
         self.assertAlmostEqual(result.loc[0, "KPI_Lift_Pct"], 25.0)

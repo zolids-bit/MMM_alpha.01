@@ -2,14 +2,26 @@ import unittest
 
 from meridian.model import prior_distribution
 
-from mmm_saturation.config import DataSchema, MediaChannel, PipelineConfig
+from mmm_saturation.config import (
+    DataSchema,
+    MediaChannel,
+    NonMediaChannel,
+    OrganicChannel,
+    OrganicRFChannel,
+    PipelineConfig,
+    RFChannel,
+)
 from mmm_saturation.model import build_model_spec
 from mmm_saturation.priors import (
     ChannelMediaPrior,
     ChannelRoiPrior,
     ControlPrior,
+    NonMediaPrior,
+    OrganicMediaPrior,
+    OrganicRFMediaPrior,
     PriorBelief,
     PriorConfigError,
+    RFMediaPrior,
     build_media_priors,
     build_roi_prior,
 )
@@ -168,6 +180,92 @@ class PriorBuilderTest(unittest.TestCase):
                     )
                 ],
             )
+
+    def test_all_treatment_families_map_to_native_prior_fields(self):
+        schema = DataSchema(
+            controls=(),
+            channels=(MediaChannel("Paid", "paid_media", "paid_spend"),),
+            rf_channels=(RFChannel("RF", "reach", "frequency", "rf_spend"),),
+            organic_channels=(OrganicChannel("Organic", "organic_media"),),
+            organic_rf_channels=(
+                OrganicRFChannel("Organic RF", "organic_reach", "organic_frequency"),
+            ),
+            non_media_channels=(NonMediaChannel("Promotion", "promotion"),),
+        )
+        prior = build_media_priors(
+            schema,
+            channels=[
+                ChannelMediaPrior(
+                    "Paid",
+                    contribution=PriorBelief(mean=0.20, sd=0.05),
+                )
+            ],
+            rf_channels=[
+                RFMediaPrior(
+                    "RF",
+                    roi=PriorBelief(mean=1.5, sd=0.3),
+                    adstock_alpha=PriorBelief(mean=0.4, sd=0.1),
+                )
+            ],
+            organic_channels=[
+                OrganicMediaPrior(
+                    "Organic",
+                    contribution=PriorBelief(mean=0.10, sd=0.03),
+                    ec=PriorBelief(mean=0.8, sd=0.2),
+                )
+            ],
+            organic_rf_channels=[
+                OrganicRFMediaPrior(
+                    "Organic RF",
+                    coefficient=PriorBelief(mean=0.4, sd=0.1),
+                    slope=PriorBelief(mean=1.2, sd=0.2),
+                )
+            ],
+            non_media_channels=[
+                NonMediaPrior(
+                    "Promotion",
+                    coefficient=PriorBelief(mean=-0.2, sd=0.1),
+                    geo_sd=1.5,
+                )
+            ],
+            media_prior_type="contribution",
+            rf_prior_type="roi",
+            organic_media_prior_type="contribution",
+            organic_rf_prior_type="coefficient",
+            non_media_treatments_prior_type="coefficient",
+        )
+
+        self.assertAlmostEqual(_mean(prior.contribution_m)[0], 0.20, places=5)
+        self.assertAlmostEqual(_mean(prior.roi_rf)[0], 1.5, places=5)
+        self.assertAlmostEqual(_mean(prior.alpha_rf)[0], 0.4, places=5)
+        self.assertAlmostEqual(_mean(prior.contribution_om)[0], 0.10, places=5)
+        self.assertAlmostEqual(_mean(prior.ec_om)[0], 0.8, places=5)
+        self.assertAlmostEqual(_mean(prior.beta_orf)[0], 0.4, places=5)
+        self.assertAlmostEqual(_mean(prior.slope_orf)[0], 1.2, places=5)
+        self.assertAlmostEqual(_mean(prior.gamma_n)[0], -0.2, places=5)
+        expected_geo_mean = 1.5 * (2 / 3.141592653589793) ** 0.5
+        self.assertAlmostEqual(_mean(prior.xi_n)[0], expected_geo_mean, places=5)
+
+    def test_rejects_family_incompatible_treatment_prior_types(self):
+        schema = DataSchema(
+            controls=(),
+            channels=(MediaChannel("Paid", "paid_media", "paid_spend"),),
+            rf_channels=(RFChannel("RF", "reach", "frequency", "rf_spend"),),
+            organic_channels=(OrganicChannel("Organic", "organic_media"),),
+            non_media_channels=(NonMediaChannel("Promotion", "promotion"),),
+        )
+        with self.assertRaises(PriorConfigError):
+            build_media_priors(
+                schema,
+                rf_channels=[
+                    RFMediaPrior("RF", roi=PriorBelief(mean=1.0, sd=0.2))
+                ],
+                rf_prior_type="coefficient",
+            )
+        with self.assertRaises(PriorConfigError):
+            build_media_priors(schema, organic_media_prior_type="roi")
+        with self.assertRaises(PriorConfigError):
+            build_media_priors(schema, non_media_treatments_prior_type="roi")
 
 
 if __name__ == "__main__":

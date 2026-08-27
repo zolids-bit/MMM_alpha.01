@@ -5,7 +5,10 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import xarray as xr
 
-from mmm_saturation.saturation import extract_saturation_response_curves
+from mmm_saturation.saturation import (
+    extract_hill_posterior_parameters,
+    extract_saturation_response_curves,
+)
 
 
 def _response_dataset(scale: float = 1.0) -> xr.Dataset:
@@ -34,7 +37,10 @@ class SaturationResponseCurveTest(unittest.TestCase):
             response_curves=MagicMock(return_value=_response_dataset())
         )
         mmm = SimpleNamespace(
-            input_data=SimpleNamespace(geo=SimpleNamespace(values=["Jakarta", "Bali"]))
+            input_data=SimpleNamespace(
+                geo=SimpleNamespace(values=["Jakarta", "Bali"]),
+                media_channel=SimpleNamespace(values=["Google Ads"]),
+            )
         )
 
         with patch(
@@ -48,6 +54,7 @@ class SaturationResponseCurveTest(unittest.TestCase):
 
         self.assertNotIn("Geo", result.columns)
         self.assertEqual(len(result), 2)
+        self.assertEqual(result["Channel_Type"].unique().tolist(), ["Paid Media"])
         self.assertEqual(result.loc[1, "Expected_KPI_Response_P50"], 10.0)
 
     def test_geo_response_curve_calls_each_geo(self):
@@ -57,7 +64,10 @@ class SaturationResponseCurveTest(unittest.TestCase):
 
         analysis = SimpleNamespace(response_curves=MagicMock(side_effect=response_curves))
         mmm = SimpleNamespace(
-            input_data=SimpleNamespace(geo=SimpleNamespace(values=["Jakarta", "Bali"]))
+            input_data=SimpleNamespace(
+                geo=SimpleNamespace(values=["Jakarta", "Bali"]),
+                media_channel=SimpleNamespace(values=["Google Ads"]),
+            )
         )
 
         with patch(
@@ -78,6 +88,47 @@ class SaturationResponseCurveTest(unittest.TestCase):
             [["Jakarta"], ["Bali"]],
         )
         self.assertEqual(result.loc[3, "Expected_KPI_Response_P50"], 20.0)
+
+    def test_hill_parameters_include_every_hill_channel_family(self):
+        posterior = xr.Dataset(
+            {
+                parameter: (
+                    ("chain", "draw", coordinate),
+                    np.full((2, 2, 1), value),
+                )
+                for coordinate, suffix, value in (
+                    ("media_channel", "m", 1.0),
+                    ("rf_channel", "rf", 2.0),
+                    ("organic_media_channel", "om", 3.0),
+                    ("organic_rf_channel", "orf", 4.0),
+                )
+                for parameter in (f"ec_{suffix}", f"slope_{suffix}")
+            }
+        )
+        input_data = SimpleNamespace(
+            media_channel=SimpleNamespace(values=["Paid"]),
+            rf_channel=SimpleNamespace(values=["RF"]),
+            organic_media_channel=SimpleNamespace(values=["Organic"]),
+            organic_rf_channel=SimpleNamespace(values=["Organic RF"]),
+            non_media_channel=SimpleNamespace(values=["Promotion"]),
+        )
+        mmm = SimpleNamespace(
+            input_data=input_data,
+            inference_data=SimpleNamespace(posterior=posterior),
+        )
+
+        result = extract_hill_posterior_parameters(mmm)
+
+        self.assertEqual(len(result), 8)
+        self.assertEqual(
+            result["Channel_Type"].drop_duplicates().tolist(),
+            ["Paid Media", "Paid RF", "Organic Media", "Organic RF"],
+        )
+        self.assertNotIn("Promotion", result["Channel"].tolist())
+        self.assertEqual(
+            result.loc[result["Channel"].eq("RF"), "Posterior_Mean"].unique().tolist(),
+            [2.0],
+        )
 
 
 if __name__ == "__main__":

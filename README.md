@@ -1,17 +1,17 @@
 # Meridian MMM Client Template
 
-Standardized consultancy template for turning any cleaned marketing data into
-Bayesian historical decompositions, mROI, and spend-response curves with
-Google Meridian.
+Schema-driven consultancy template for turning cleaned marketing data into
+Bayesian historical decompositions and decision products with Google Meridian.
 
 **Per analysis, customize only `DataSchema` / `PipelineConfig`** (columns, KPI,
 controls, priors) and point at the CSV. Analysis code in `mmm_saturation/`
 stays unchanged. Meridian does not know what platforms, tactics, or ad types the
-data came from; that meaning is entirely in how you define `DataSchema.channels`.
+data came from; that meaning is entirely in the configured channel families.
 
-A channel is any marketing investment that has its own independent spend series,
-a volume metric (impressions/clicks), and is hypothesized to drive the KPI. You
-choose the granularity: one row per platform, per ad type, or per tactic.
+The template exposes Meridian's five treatment families: paid media, paid
+reach-and-frequency (RF), organic media, organic RF, and non-media treatments.
+Only paid media and paid RF have spend, so only those families participate in
+mROI, response-curve, and budget-allocation products.
 
 ## What it does
 
@@ -28,13 +28,13 @@ choose the granularity: one row per platform, per ad type, or per tactic.
 9. Writes flat CSVs for client reporting.
 
 Historical decomposition estimates how expected KPI is split between Meridian's
-baseline and each configured channel. It is a historical attribution view from
-the fitted posterior, not a separate model.
+baseline and every configured treatment. It is a historical attribution view
+from the fitted posterior, not a separate model.
 
 Response curves estimate the incremental KPI associated with proportional
-changes to each channel's historical spend pattern. Values far outside the
-observed media range are extrapolations and should not be treated as equally
-reliable evidence.
+changes to each paid media/RF channel's historical spend pattern. Values far
+outside the observed range are extrapolations and should not be treated as
+equally reliable evidence.
 
 mROI is next-dollar efficiency: expected incremental KPI from a small spend
 increase at the channel's historical spend level. It differs from average ROI
@@ -123,14 +123,8 @@ sampling time every 30 seconds. Change this with
 
 Meridian only sees column names you map in `DataSchema`. It does not infer
 platforms, campaign types, or tactics from the labels. You decide whether to
-merge related spend into one channel or split it into independently modeled
-rows based on the CSV.
-
-A channel is any marketing investment that has:
-
-1. an independent spend series
-2. a volume metric (impressions or clicks; one unit per channel)
-3. a hypothesized effect on the KPI
+merge related activity into one channel or split it into independently modeled
+treatments based on the CSV.
 
 The demo schema (`DataSchema()`) is a two-channel fixture used by mock data.
 For a real file, map whatever headers exist:
@@ -139,11 +133,20 @@ For a real file, map whatever headers exist:
 - `geo`: geo / market identifier
 - KPI column named in `kpi` (`kpi_type` is `"non_revenue"` or `"revenue"`)
 - `population`: required for multi-geo data; inferred when absent
-- one media column and one spend column per `MediaChannel`
-- optional control columns
+- `channels`: `MediaChannel(name, media, spend)` for paid execution metrics
+- `rf_channels`: `RFChannel(name, reach, frequency, spend)` for paid RF
+- `organic_channels`: `OrganicChannel(name, media)` for spendless activity
+- `organic_rf_channels`: `OrganicRFChannel(name, reach, frequency)`
+- `non_media_channels`: `NonMediaChannel(name, media)` for intervenable
+  treatments such as price or promotion
+- `controls`: covariates that remain in Meridian's baseline, not attributed
+  treatments
 
-Negative media/spend, incomplete panels, duplicate geo-date rows, zero-spend
-channels, and zero-variance media are rejected before fitting.
+Meridian requires at least one paid `MediaChannel` or `RFChannel`; an
+organic/non-media-only model is not supported. Channel display names must be
+unique across all families. Negative media/RF execution or spend, incomplete
+panels, duplicate geo-date rows, zero-spend paid channels, and zero-variance
+treatments are rejected before fitting. Non-media values may be signed.
 
 ## Customize per analysis
 
@@ -151,7 +154,7 @@ Pass a custom `DataSchema` and optional prior/model knobs; the rest of the
 pipeline stays unchanged. Channel `name` values are display labels that appear
 in CSVs; they must match later prior and lock names.
 
-Cross-platform example:
+Mixed-family example:
 
 ```python
 from mmm_saturation import (
@@ -159,8 +162,16 @@ from mmm_saturation import (
     ControlPrior,
     DataSchema,
     MediaChannel,
+    NonMediaChannel,
+    NonMediaPrior,
+    OrganicChannel,
+    OrganicMediaPrior,
+    OrganicRFChannel,
+    OrganicRFMediaPrior,
     PipelineConfig,
     PriorBelief,
+    RFChannel,
+    RFMediaPrior,
     build_media_priors,
 )
 
@@ -168,25 +179,22 @@ schema = DataSchema(
     kpi="conversions",
     kpi_type="non_revenue",  # or "revenue"
     channels=(
-        MediaChannel("Platform A", "platform_a_impressions", "platform_a_spend"),
-        MediaChannel("Platform B", "platform_b_impressions", "platform_b_spend"),
+        MediaChannel("Paid A", "paid_a_impressions", "paid_a_spend"),
     ),
+    rf_channels=(
+        RFChannel("Paid RF", "rf_reach", "rf_frequency", "rf_spend"),
+    ),
+    organic_channels=(OrganicChannel("Organic A", "organic_activity"),),
+    organic_rf_channels=(
+        OrganicRFChannel("Organic RF", "organic_reach", "organic_frequency"),
+    ),
+    non_media_channels=(NonMediaChannel("Promotion", "promotion_index"),),
     controls=("promo_index", "price_index"),
 )
 ```
 
-Intra-platform ad-type example (same engine, finer grain):
-
-```python
-schema = DataSchema(
-    kpi="conversions",
-    kpi_type="non_revenue",
-    channels=(
-        MediaChannel("Platform X - Search", "search_impressions", "search_spend"),
-        MediaChannel("Platform X - Video", "video_impressions", "video_spend"),
-    ),
-)
-```
+The same family can contain multiple platform-, format-, or tactic-level
+channels. Keep each channel's execution unit consistent over time.
 
 Priors keyed to those names:
 
@@ -195,17 +203,32 @@ prior = build_media_priors(
     schema,
     channels=[
         ChannelMediaPrior(
-            "Platform A",
+            "Paid A",
             roi=PriorBelief(mean=1.2, sd=0.3),
             adstock_alpha=PriorBelief(mean=0.25, sd=0.08),
             ec=PriorBelief(low=0.7, high=1.3),
         ),
-        ChannelMediaPrior(
-            "Platform B",
-            roi=PriorBelief(low=0.8, high=1.5),
-            adstock_alpha=PriorBelief(mean=0.55, sd=0.10),
-            ec=PriorBelief(mean=0.4, sd=0.1),
-            slope=PriorBelief(mean=1.3, sd=0.2),
+    ],
+    rf_channels=[
+        RFMediaPrior("Paid RF", roi=PriorBelief(low=0.8, high=1.5)),
+    ],
+    organic_channels=[
+        OrganicMediaPrior(
+            "Organic A",
+            contribution=PriorBelief(mean=0.08, sd=0.03),
+        ),
+    ],
+    organic_rf_channels=[
+        OrganicRFMediaPrior(
+            "Organic RF",
+            contribution=PriorBelief(mean=0.04, sd=0.02),
+        ),
+    ],
+    non_media_channels=[
+        NonMediaPrior(
+            "Promotion",
+            coefficient=PriorBelief(mean=0.2, sd=0.1),
+            geo_sd=0.5,
         ),
     ],
     controls=[
@@ -216,16 +239,22 @@ prior = build_media_priors(
             geo_sd=0.5,
         ),
     ],
+    media_prior_type="roi",
+    rf_prior_type="roi",
+    organic_media_prior_type="contribution",
+    organic_rf_prior_type="contribution",
+    non_media_treatments_prior_type="coefficient",
 )
 config = PipelineConfig(
     schema=schema,
     media_prior_type="roi",
+    rf_prior_type="roi",
+    organic_media_prior_type="contribution",
+    organic_rf_prior_type="contribution",
+    non_media_treatments_prior_type="coefficient",
     prior=prior,
 )
 ```
-
-Keep each channel's media metric consistent over time. Impressions and clicks
-can both be modeled, but do not silently mix units within a channel.
 
 ## Priors per analysis
 
@@ -234,28 +263,34 @@ models, or defensible domain knowledge; otherwise leave `prior=None` and use
 Meridian defaults. `build_media_priors()` is the entry point for all of the
 channel and control settings below.
 
-- **ROI (`roi_m`)**: expected incremental KPI or revenue per spend. Positive
-  mean/sd or low/high range; ranges contain 95% prior mass.
-- **Memory/carryover (`adstock_alpha` → `alpha_m`)**: higher values mean media
-  persists longer.
-  Mean/sd maps to a Beta prior; low/high defines a Uniform prior inside `(0, 1)`.
-- **Saturation knee (`ec` → `ec_m`)**: half-saturation point. Lower values imply
-  earlier saturation.
-  Positive mean/sd or a 95%-mass low/high range.
-- **Saturation shape (`slope` → `slope_m`)**: curve steepness around the knee.
-  Use positive mean/sd or a 95%-mass low/high range.
+- **Paid media and paid RF** allow `roi`, `mroi`, `contribution`, or
+  `coefficient`, selected by `media_prior_type` / `rf_prior_type`.
+- **Organic media and organic RF** have no spend, so they allow only
+  `contribution` or `coefficient`; ROI and mROI are undefined.
+- **Non-media treatments** allow `contribution_n` or coefficient `gamma_n`.
+  They have no spend, Adstock, or Hill parameters. Optional `geo_sd` sets
+  `xi_n`, the cross-geo coefficient variation.
+- **Memory/carryover (`adstock_alpha`)** applies to paid, RF, organic, and
+  organic RF families. Higher values mean effects persist longer.
+- **Saturation knee (`ec`)** and **shape (`slope`)** apply to those same four
+  Hill families. Lower `ec` implies earlier saturation.
 - **Controls**: `mean` and `sd` describe the average control effect and its
   uncertainty on Meridian's model scale. Optional `geo_sd` sets `xi_c`, the
   amount that the control coefficient can vary across geos.
 
-Meridian still estimates geo-specific media effects (`beta_gm`) and baseline
-geo effects (`tau_g`) through its hierarchy. Do not provide manual values for
-each geo; this helper intentionally accepts channel-level beliefs plus optional
-control `geo_sd`, not geo-by-geo parameter arrays.
+`PriorBelief(mean=..., sd=...)` or `PriorBelief(low=..., high=...)` supplies the
+distribution. ROI/mROI and positive coefficients use positive distributions;
+paid/organic contribution is bounded to `(0, 1)`; non-media contribution may
+be negative within `[-1, 1]`.
 
-Names must match `DataSchema.channels` and `DataSchema.controls`. Omitted
-parameters keep Meridian defaults. For backward compatibility, ROI-only code
-still works:
+Meridian still estimates geo-specific effects (`beta_gm`, `beta_grf`, and
+related parameters) and baseline geo effects (`tau_g`) through its hierarchy.
+These are not direct prior-builder inputs.
+
+Names must match the corresponding `DataSchema` family. The selected treatment
+belief must match the same prior-type string passed to both
+`build_media_priors()` and `PipelineConfig`. Omitted parameters keep Meridian
+defaults. For backward compatibility, ROI-only paid-media code still works:
 
 ```python
 from mmm_saturation import ChannelRoiPrior, build_roi_prior
@@ -269,16 +304,11 @@ prior = build_roi_prior(
 )
 ```
 
-`build_media_priors()` only configures ROI media effects. If ROI beliefs are
-provided with another `media_prior_type`, it raises `PriorConfigError`.
-
 **Non-revenue KPI (`kpi_type="non_revenue"`, no `revenue_per_kpi`):** if you
 do **not** pass a custom ROI prior, Meridian ignores default `roi_m` and uses
 a total paid-media contribution prior (`p_mean≈0.4`, `p_sd=0.2`). Custom ROI
-priors from `build_roi_prior()` override that. Use contribution priors instead
-when the belief is share-of-KPI ("paid media is ~15% of the KPI"): set
-`media_prior_type="contribution"` and pass a raw
-`PriorDistribution(contribution_m=...)`.
+priors override that. A custom mROI prior is required when choosing `mroi` for
+an unknown-revenue KPI.
 
 Advanced overrides: pass any Meridian `PriorDistribution` as `config.prior`.
 See [treatment prior types](https://developers.google.com/meridian/docs/advanced-modeling/how-to-choose-treatment-prior-types)
@@ -287,15 +317,18 @@ and [unknown-revenue KPI](https://developers.google.com/meridian/docs/advanced-m
 ## Outputs
 
 Client-ready CSVs are written to `data/output/` and ignored by Git. Channel
-labels in those files are the `MediaChannel.name` values from `DataSchema`;
+labels in those files are the configured `name` values from `DataSchema`;
 extractors read them from Meridian `InputData` and do not hardcode names.
 
-- `historical_kpi_decomposition.csv`
-- `channel_mroi.csv`
-- `optimal_budget_allocation.csv`
-- `saturation_response_curves.csv`
-- `hill_posterior_parameters.csv`
+- `historical_kpi_decomposition.csv`: all five treatment families + baseline
+- `channel_mroi.csv`: paid media and paid RF only
+- `optimal_budget_allocation.csv`: paid media and paid RF only
+- `saturation_response_curves.csv`: paid media and paid RF only
+- `hill_posterior_parameters.csv`: paid, RF, organic, and organic RF
 - `model_diagnostics.csv`
+
+Mixed-family exports include `Channel_Type` or `Component_Type` so reporting
+does not infer economic semantics from a display label.
 
 The notebook intentionally exposes each stage for debugging:
 
@@ -321,8 +354,9 @@ inspect intermediate objects.
 ## Project layout
 
 - `mmm_saturation/config.py`: `DataSchema` / `PipelineConfig` (analysis knobs)
-- `mmm_saturation/priors.py`: media/control beliefs → `PriorDistribution`
+- `mmm_saturation/priors.py`: treatment/control beliefs → `PriorDistribution`
 - `mmm_saturation/data_loader.py`: validation and Meridian ingestion
+- `mmm_saturation/channel_types.py`: canonical output family labels
 - `mmm_saturation/model.py`: model specification and sampling
 - `mmm_saturation/device.py`: TensorFlow GPU/CPU detection before MCMC
 - `mmm_saturation/diagnostics.py`: R-hat and ESS delivery gate

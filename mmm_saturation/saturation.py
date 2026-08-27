@@ -12,12 +12,18 @@ import pandas as pd
 from meridian.analysis.analyzer import get_central_tendency_and_ci
 from meridian.model import model as meridian_model
 
+from mmm_saturation.channel_types import (
+    CHANNEL_FAMILIES,
+    channel_type_by_name,
+    coordinate_values,
+)
 from mmm_saturation.config import PipelineConfig
 
 logger = logging.getLogger(__name__)
 
 RESPONSE_COLUMNS = (
     "Channel",
+    "Channel_Type",
     "Spend_Level",
     "Spend_Amount",
     "Expected_KPI_Response_P05",
@@ -27,36 +33,55 @@ RESPONSE_COLUMNS = (
 
 
 def extract_hill_posterior_parameters(mmm: meridian_model.Meridian) -> pd.DataFrame:
-    """
-    Posterior Hill parameters per channel.
-
-    Meridian naming:
-      - ec_m      : half-saturation point
-      - slope_m   : Hill shape parameter
-    """
+    """Return Hill parameters for paid, RF, organic, and organic-RF channels."""
     posterior = mmm.inference_data.posterior
-    channels = list(mmm.input_data.media_channel.values)
-
     records: list[dict[str, object]] = []
-    for param_name, label in (("ec_m", "ec_half_saturation"), ("slope_m", "slope_shape")):
-        param_values = posterior[param_name].values
-        summary = get_central_tendency_and_ci(param_values, confidence_level=0.90)
-        for ch_idx, channel in enumerate(channels):
-            channel_samples = param_values[:, :, ch_idx].reshape(-1)
-            records.append(
-                {
-                    "Channel": channel,
-                    "Parameter": label,
-                    "Posterior_Mean": float(summary[ch_idx, 0]),
-                    "Posterior_P05": float(np.quantile(channel_samples, 0.05)),
-                    "Posterior_P50": float(np.quantile(channel_samples, 0.50)),
-                    "Posterior_P95": float(np.quantile(channel_samples, 0.95)),
-                    "Posterior_CI_Lo_90": float(summary[ch_idx, 1]),
-                    "Posterior_CI_Hi_90": float(summary[ch_idx, 2]),
-                }
+    suffix_by_coordinate = {
+        "media_channel": "m",
+        "rf_channel": "rf",
+        "organic_media_channel": "om",
+        "organic_rf_channel": "orf",
+    }
+    n_channels = 0
+    for coordinate, channel_type in CHANNEL_FAMILIES:
+        suffix = suffix_by_coordinate.get(coordinate)
+        channels = coordinate_values(mmm.input_data, coordinate)
+        if suffix is None or not channels:
+            continue
+        n_channels += len(channels)
+        for param_name, label in (
+            (f"ec_{suffix}", "ec_half_saturation"),
+            (f"slope_{suffix}", "slope_shape"),
+        ):
+            if param_name not in posterior:
+                continue
+            param_values = posterior[param_name].values
+            summary = get_central_tendency_and_ci(
+                param_values, confidence_level=0.90
             )
+            for channel_idx, channel in enumerate(channels):
+                channel_samples = param_values[:, :, channel_idx].reshape(-1)
+                records.append(
+                    {
+                        "Channel": channel,
+                        "Channel_Type": channel_type,
+                        "Parameter": label,
+                        "Posterior_Mean": float(summary[channel_idx, 0]),
+                        "Posterior_P05": float(
+                            np.quantile(channel_samples, 0.05)
+                        ),
+                        "Posterior_P50": float(
+                            np.quantile(channel_samples, 0.50)
+                        ),
+                        "Posterior_P95": float(
+                            np.quantile(channel_samples, 0.95)
+                        ),
+                        "Posterior_CI_Lo_90": float(summary[channel_idx, 1]),
+                        "Posterior_CI_Hi_90": float(summary[channel_idx, 2]),
+                    }
+                )
 
-    logger.info("Extracted Hill parameters for %s channels.", len(channels))
+    logger.info("Extracted Hill parameters for %s channels.", n_channels)
     return pd.DataFrame(records)
 
 
@@ -80,6 +105,7 @@ def extract_saturation_response_curves(
 
     analysis = Analyzer(mmm)
     multipliers = list(spend_multipliers)
+    channel_types = channel_type_by_name(mmm.input_data)
     selected_geos = (
         [None]
         if aggregate_geos
@@ -128,6 +154,11 @@ def extract_saturation_response_curves(
                     )
                 )
                 frame.columns.name = None
+                frame.insert(
+                    1,
+                    "Channel_Type",
+                    frame["Channel"].map(channel_types).fillna("Paid Channel"),
+                )
                 if selected_geo is not None:
                     frame.insert(0, "Geo", selected_geo[0])
                 frames.append(frame)

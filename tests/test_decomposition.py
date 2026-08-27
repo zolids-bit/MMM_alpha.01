@@ -58,7 +58,11 @@ class HistoricalDecompositionTest(unittest.TestCase):
             summary_metrics=lambda **_: channel_summary,
             baseline_summary_metrics=lambda **_: baseline_summary,
         )
-        input_data = SimpleNamespace(get_all_channels=lambda: channels)
+        input_data = SimpleNamespace(
+            get_all_channels=lambda: channels,
+            media_channel=SimpleNamespace(values=["Google Ads"]),
+            rf_channel=SimpleNamespace(values=["Meta BM"]),
+        )
         mmm = SimpleNamespace(input_data=input_data)
 
         with patch(
@@ -74,6 +78,14 @@ class HistoricalDecompositionTest(unittest.TestCase):
         )
         self.assertEqual(result.iloc[0]["Expected_KPI_Contribution_Mean"], 100)
         self.assertEqual(result.iloc[2]["Expected_KPI_Contribution_CI_Hi_90"], 23)
+        self.assertEqual(
+            result.groupby("Component")["Component_Type"].first().to_dict(),
+            {
+                "Baseline": "Baseline",
+                "Google Ads": "Paid Media",
+                "Meta BM": "Paid RF",
+            },
+        )
 
     def test_extracts_geo_level_rows_when_not_aggregated(self):
         metrics = ["mean", "median", "ci_lo", "ci_hi"]

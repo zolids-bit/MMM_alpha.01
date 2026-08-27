@@ -17,11 +17,67 @@ class DataValidationError(ValueError):
     """Raised when client input does not meet pipeline requirements."""
 
 
+def _optional_columns(columns: tuple[str, ...]) -> list[str] | None:
+    """Return loader-ready columns, using ``None`` for an absent family."""
+    return list(columns) or None
+
+
+def _optional_mapping(mapping: dict[str, str]) -> dict[str, str] | None:
+    """Return a loader mapping only when its channel family is configured."""
+    return mapping or None
+
+
+def _validate_schema_mappings(df: pd.DataFrame, config: PipelineConfig) -> None:
+    """Reject ambiguous channel labels or column remaps before Meridian does."""
+    schema = config.schema
+    names = [channel.name for channel in schema.all_channels]
+    duplicate_names = sorted({name for name in names if names.count(name) > 1})
+    if duplicate_names:
+        raise DataValidationError(
+            f"Channel names must be unique across all families: {duplicate_names}"
+        )
+
+    treatment_columns = (
+        *schema.media_columns,
+        *schema.media_spend_columns,
+        *schema.rf_reach_columns,
+        *schema.rf_frequency_columns,
+        *schema.rf_spend_columns,
+        *schema.organic_media_columns,
+        *schema.organic_rf_reach_columns,
+        *schema.organic_rf_frequency_columns,
+        *schema.non_media_columns,
+    )
+    duplicate_columns = sorted(
+        {column for column in treatment_columns if treatment_columns.count(column) > 1}
+    )
+    if duplicate_columns:
+        raise DataValidationError(
+            "A source column cannot serve multiple treatment roles: "
+            f"{duplicate_columns}"
+        )
+
+    collisions = sorted(
+        target
+        for source, target in schema.loader_rename_map().items()
+        if target != source and target in df.columns
+    )
+    if collisions:
+        raise DataValidationError(
+            "Organic/non-media display names collide with existing columns: "
+            f"{collisions}"
+        )
+
+
 def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
     """Ensure the client file has the columns and structure Meridian expects."""
     schema = config.schema
-    if not schema.channels:
-        raise DataValidationError("Configure at least one media channel.")
+    if not (schema.channels or schema.rf_channels):
+        raise DataValidationError(
+            "Configure at least one paid media or paid RF channel; Meridian "
+            "does not support an organic/non-media-only model."
+        )
+    _validate_schema_mappings(df, config)
 
     missing = [col for col in schema.required_columns if col not in df.columns]
     if missing:
@@ -36,18 +92,51 @@ def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
     if df[schema.kpi].isna().any():
         raise DataValidationError(f"Column '{schema.kpi}' contains null values.")
 
-    for col in schema.media_columns + schema.media_spend_columns:
+    non_negative_columns = (
+        *schema.media_columns,
+        *schema.media_spend_columns,
+        *schema.rf_reach_columns,
+        *schema.rf_frequency_columns,
+        *schema.rf_spend_columns,
+        *schema.organic_media_columns,
+        *schema.organic_rf_reach_columns,
+        *schema.organic_rf_frequency_columns,
+    )
+    for col in non_negative_columns:
         if (df[col] < 0).any():
             raise DataValidationError(f"Column '{col}' must be non-negative.")
 
-    unusable_channels = [
+    unusable_channels = []
+    unusable_channels.extend(
         channel.name
         for channel in schema.channels
-        if df[channel.spend].sum() == 0 or df[channel.media].nunique(dropna=False) <= 1
-    ]
+        if df[channel.spend].sum() == 0
+        or df[channel.media].nunique(dropna=False) <= 1
+    )
+    unusable_channels.extend(
+        channel.name
+        for channel in schema.rf_channels
+        if df[channel.spend].sum() == 0
+        or (df[channel.reach] * df[channel.frequency]).nunique(dropna=False) <= 1
+    )
+    unusable_channels.extend(
+        channel.name
+        for channel in schema.organic_channels
+        if df[channel.media].nunique(dropna=False) <= 1
+    )
+    unusable_channels.extend(
+        channel.name
+        for channel in schema.organic_rf_channels
+        if (df[channel.reach] * df[channel.frequency]).nunique(dropna=False) <= 1
+    )
+    unusable_channels.extend(
+        channel.name
+        for channel in schema.non_media_channels
+        if df[channel.media].nunique(dropna=False) <= 1
+    )
     if unusable_channels:
         raise DataValidationError(
-            "Remove zero-spend or zero-variance channels before fitting: "
+            "Remove zero-spend or zero-variance treatment channels before fitting: "
             f"{unusable_channels}"
         )
 
@@ -110,24 +199,51 @@ def load_meridian_input_data(
     df: pd.DataFrame,
     config: PipelineConfig,
 ):
-    """Build Meridian InputData from a validated client dataframe."""
+    """Build Meridian InputData for every configured treatment family.
+
+    Meridian's dataframe loader maps paid media and RF display names directly.
+    It has no corresponding mapping arguments for organic media or non-media,
+    so those source columns are renamed on a temporary dataframe before load.
+    """
     schema = config.schema
+    validate_client_dataframe(df, config)
+    loader_df = df.rename(columns=schema.loader_rename_map())
     coord_to_columns = load.CoordToColumns(
         time=schema.date,
         geo=schema.geo,
-        controls=list(schema.controls),
+        controls=_optional_columns(schema.controls),
         kpi=schema.kpi,
         population=schema.population,
-        media=list(schema.media_columns),
-        media_spend=list(schema.media_spend_columns),
+        media=_optional_columns(schema.media_columns),
+        media_spend=_optional_columns(schema.media_spend_columns),
+        reach=_optional_columns(schema.rf_reach_columns),
+        frequency=_optional_columns(schema.rf_frequency_columns),
+        rf_spend=_optional_columns(schema.rf_spend_columns),
+        organic_media=(
+            [channel.name for channel in schema.organic_channels] or None
+        ),
+        organic_reach=_optional_columns(schema.organic_rf_reach_columns),
+        organic_frequency=_optional_columns(schema.organic_rf_frequency_columns),
+        non_media_treatments=(
+            [channel.name for channel in schema.non_media_channels] or None
+        ),
     )
 
     loader = load.DataFrameDataLoader(
-        df=df,
+        df=loader_df,
         coord_to_columns=coord_to_columns,
         kpi_type=schema.kpi_type,
-        media_to_channel=schema.media_to_channel(),
-        media_spend_to_channel=schema.media_spend_to_channel(),
+        media_to_channel=_optional_mapping(schema.media_to_channel()),
+        media_spend_to_channel=_optional_mapping(schema.media_spend_to_channel()),
+        reach_to_channel=_optional_mapping(schema.reach_to_channel()),
+        frequency_to_channel=_optional_mapping(schema.frequency_to_channel()),
+        rf_spend_to_channel=_optional_mapping(schema.rf_spend_to_channel()),
+        organic_reach_to_channel=_optional_mapping(
+            schema.organic_reach_to_channel()
+        ),
+        organic_frequency_to_channel=_optional_mapping(
+            schema.organic_frequency_to_channel()
+        ),
     )
     input_data = loader.load()
     logger.info(

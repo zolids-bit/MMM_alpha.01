@@ -8,6 +8,7 @@ import pandas as pd
 from meridian.analysis import optimizer
 from meridian.model import model as meridian_model
 
+from mmm_saturation.channel_types import channel_type_by_name
 from mmm_saturation.config import PipelineConfig
 
 DEFAULT_SPEND_CONSTRAINT = 0.30
@@ -17,6 +18,7 @@ OUTPUT_COLUMNS = (
     "End_Date",
     "Target_Geo",
     "Channel",
+    "Channel_Type",
     "Historical_Spend",
     "Optimal_Spend",
     "Spend_Change_Pct",
@@ -95,7 +97,14 @@ def _mean_values(dataset, variable: str):
     return values.sel(metric="mean").values if "metric" in values.dims else values.values
 
 
-def _allocation_frame(results, period: str, start: str, end: str, geo: str) -> pd.DataFrame:
+def _allocation_frame(
+    results,
+    period: str,
+    start: str,
+    end: str,
+    geo: str,
+    channel_types: dict[str, str],
+) -> pd.DataFrame:
     """Flatten one Meridian optimization scenario."""
     historical = results.nonoptimized_data
     optimal = results.optimized_data
@@ -106,6 +115,10 @@ def _allocation_frame(results, period: str, start: str, end: str, geo: str) -> p
             "End_Date": end,
             "Target_Geo": geo,
             "Channel": historical.channel.values.astype(str),
+            "Channel_Type": [
+                channel_types.get(str(channel), "Paid Channel")
+                for channel in historical.channel.values
+            ],
             "Historical_Spend": _mean_values(historical, "spend"),
             "Optimal_Spend": _mean_values(optimal, "spend"),
             "Historical_Expected_KPI": _mean_values(historical, "incremental_outcome"),
@@ -135,6 +148,7 @@ def extract_optimal_budget_allocation(
     windows = _optimization_windows(mmm, settings.target_dates)
     selected_geos = _selected_geos(mmm, settings.target_geo)
     constraints = _spend_constraints(mmm, settings.locked_channels)
+    channel_types = channel_type_by_name(mmm.input_data)
     budget_optimizer = optimizer.BudgetOptimizer(mmm)
     frames = []
     for period, start, end in windows:
@@ -159,6 +173,7 @@ def extract_optimal_budget_allocation(
                 start,
                 end,
                 settings.target_geo or "All Geos",
+                channel_types,
             )
         )
     return pd.concat(frames, ignore_index=True)

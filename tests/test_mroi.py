@@ -18,7 +18,9 @@ class ChannelMroiTest(unittest.TestCase):
         marginal_roi = MagicMock(return_value=draws)
         analysis = SimpleNamespace(marginal_roi=marginal_roi)
         input_data = SimpleNamespace(
-            media_channel=SimpleNamespace(values=["Google Ads", "Meta BM"])
+            media_channel=SimpleNamespace(values=["Google Ads"]),
+            rf_channel=SimpleNamespace(values=["Connected TV"]),
+            get_all_paid_channels=lambda: ["Google Ads", "Connected TV"],
         )
         mmm = SimpleNamespace(input_data=input_data)
 
@@ -38,12 +40,18 @@ class ChannelMroiTest(unittest.TestCase):
             result.columns.tolist(),
             [
                 "Channel",
+                "Channel_Type",
                 "mROI_Mean",
                 "mROI_CI_Lo_90",
                 "mROI_CI_Hi_90",
             ],
         )
-        self.assertEqual(result["Channel"].tolist(), ["Google Ads", "Meta BM"])
+        self.assertEqual(
+            result["Channel"].tolist(), ["Google Ads", "Connected TV"]
+        )
+        self.assertEqual(
+            result["Channel_Type"].tolist(), ["Paid Media", "Paid RF"]
+        )
         self.assertAlmostEqual(result.loc[0, "mROI_Mean"], 2.5)
         self.assertAlmostEqual(result.loc[1, "mROI_CI_Hi_90"], 38.5)
 
@@ -63,7 +71,9 @@ class ChannelMroiTest(unittest.TestCase):
         marginal_roi = MagicMock(return_value=draws)
         analysis = SimpleNamespace(marginal_roi=marginal_roi)
         input_data = SimpleNamespace(
-            media_channel=SimpleNamespace(values=["Google Ads", "Meta BM"]),
+            media_channel=SimpleNamespace(values=["Google Ads"]),
+            rf_channel=SimpleNamespace(values=["Connected TV"]),
+            get_all_paid_channels=lambda: ["Google Ads", "Connected TV"],
             geo=SimpleNamespace(values=["Jakarta", "Bali"]),
         )
 

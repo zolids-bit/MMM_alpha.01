@@ -7,8 +7,12 @@ import numpy as np
 from mmm_saturation.config import (
     DataSchema,
     MediaChannel,
+    NonMediaChannel,
+    OrganicChannel,
+    OrganicRFChannel,
     OptimizationConfig,
     PipelineConfig,
+    RFChannel,
 )
 from mmm_saturation.diagnostics import ConvergenceError, validate_convergence
 from mmm_saturation.model import build_model_spec
@@ -27,6 +31,44 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(
             schema.media_to_channel(),
             {"tiktok_impressions": "TikTok", "lazada_clicks": "Lazada"},
+        )
+
+    def test_all_channel_families_drive_required_columns_and_maps(self):
+        schema = DataSchema(
+            controls=(),
+            channels=(MediaChannel("Paid", "paid_media", "paid_spend"),),
+            rf_channels=(RFChannel("RF", "rf_reach", "rf_frequency", "rf_spend"),),
+            organic_channels=(OrganicChannel("Organic", "organic_media"),),
+            organic_rf_channels=(
+                OrganicRFChannel("Organic RF", "organic_reach", "organic_frequency"),
+            ),
+            non_media_channels=(NonMediaChannel("Promotion", "promotion"),),
+        )
+
+        self.assertEqual(schema.rf_reach_columns, ("rf_reach",))
+        self.assertEqual(schema.rf_frequency_columns, ("rf_frequency",))
+        self.assertEqual(schema.rf_spend_columns, ("rf_spend",))
+        self.assertEqual(schema.reach_to_channel(), {"rf_reach": "RF"})
+        self.assertEqual(
+            schema.organic_reach_to_channel(),
+            {"organic_reach": "Organic RF"},
+        )
+        self.assertEqual(
+            schema.loader_rename_map(),
+            {"organic_media": "Organic", "promotion": "Promotion"},
+        )
+        self.assertTrue(
+            {
+                "paid_media",
+                "paid_spend",
+                "rf_reach",
+                "rf_frequency",
+                "rf_spend",
+                "organic_media",
+                "organic_reach",
+                "organic_frequency",
+                "promotion",
+            }.issubset(schema.required_columns)
         )
 
     def test_default_model_settings_are_convergence_ready(self):
@@ -67,6 +109,10 @@ class DataSchemaTest(unittest.TestCase):
     def test_build_model_spec_uses_config_prior_knobs(self):
         config = PipelineConfig(
             media_prior_type="contribution",
+            rf_prior_type="mroi",
+            organic_media_prior_type="coefficient",
+            organic_rf_prior_type="coefficient",
+            non_media_treatments_prior_type="coefficient",
             media_effects_dist="normal",
             max_lag=4,
             n_knots=13,
@@ -74,6 +120,13 @@ class DataSchemaTest(unittest.TestCase):
         model_spec = build_model_spec(config)
 
         self.assertEqual(model_spec.media_prior_type, "contribution")
+        self.assertEqual(model_spec.rf_prior_type, "mroi")
+        self.assertEqual(model_spec.organic_media_prior_type, "coefficient")
+        self.assertEqual(model_spec.organic_rf_prior_type, "coefficient")
+        self.assertEqual(
+            model_spec.non_media_treatments_prior_type,
+            "coefficient",
+        )
         self.assertEqual(model_spec.media_effects_dist, "normal")
         self.assertEqual(model_spec.max_lag, 4)
         self.assertEqual(model_spec.knots, 13)

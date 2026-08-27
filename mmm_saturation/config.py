@@ -19,13 +19,51 @@ class MediaChannel:
 
 
 @dataclass(frozen=True)
+class RFChannel:
+    """Client column mapping for one paid reach-and-frequency channel."""
+
+    name: str
+    reach: str
+    frequency: str
+    spend: str
+
+
+@dataclass(frozen=True)
+class OrganicChannel:
+    """Client column mapping for one spendless organic-media channel."""
+
+    name: str
+    media: str
+
+
+@dataclass(frozen=True)
+class OrganicRFChannel:
+    """Client column mapping for one spendless organic RF channel."""
+
+    name: str
+    reach: str
+    frequency: str
+
+
+@dataclass(frozen=True)
+class NonMediaChannel:
+    """Client column mapping for one intervenable non-media treatment."""
+
+    name: str
+    media: str
+
+
+@dataclass(frozen=True)
 class DataSchema:
     """
     Column mapping from a marketing CSV to Meridian.
 
-    Channel names are display labels only. Meridian does not infer platforms,
-    ad types, or tactics from them. A channel is any independently measured
-    spend series with a volume metric hypothesized to drive the KPI.
+    ``channels`` and ``rf_channels`` are paid treatments with spend. Organic
+    and non-media treatments have no spend denominator. Controls remain part
+    of the baseline rather than being attributed as incremental treatments.
+
+    Meridian requires at least one paid media or paid RF channel, while all
+    other channel tuples are optional.
     """
 
     date: str = "date"
@@ -40,6 +78,10 @@ class DataSchema:
         MediaChannel("Google Ads", "google_ads_impressions", "google_ads_spend"),
         MediaChannel("Meta BM", "meta_bm_impressions", "meta_bm_spend"),
     )
+    rf_channels: tuple[RFChannel, ...] = ()
+    organic_channels: tuple[OrganicChannel, ...] = ()
+    organic_rf_channels: tuple[OrganicRFChannel, ...] = ()
+    non_media_channels: tuple[NonMediaChannel, ...] = ()
 
     @property
     def required_columns(self) -> tuple[str, ...]:
@@ -49,7 +91,30 @@ class DataSchema:
             self.kpi,
             *self.media_columns,
             *self.media_spend_columns,
+            *self.rf_reach_columns,
+            *self.rf_frequency_columns,
+            *self.rf_spend_columns,
+            *self.organic_media_columns,
+            *self.organic_rf_reach_columns,
+            *self.organic_rf_frequency_columns,
+            *self.non_media_columns,
             *self.controls,
+        )
+
+    @property
+    def all_channels(
+        self,
+    ) -> tuple[
+        MediaChannel | RFChannel | OrganicChannel | OrganicRFChannel | NonMediaChannel,
+        ...,
+    ]:
+        """Return every configured treatment in Meridian's canonical order."""
+        return (
+            *self.channels,
+            *self.rf_channels,
+            *self.organic_channels,
+            *self.organic_rf_channels,
+            *self.non_media_channels,
         )
 
     @property
@@ -60,11 +125,74 @@ class DataSchema:
     def media_spend_columns(self) -> tuple[str, ...]:
         return tuple(channel.spend for channel in self.channels)
 
+    @property
+    def rf_reach_columns(self) -> tuple[str, ...]:
+        return tuple(channel.reach for channel in self.rf_channels)
+
+    @property
+    def rf_frequency_columns(self) -> tuple[str, ...]:
+        return tuple(channel.frequency for channel in self.rf_channels)
+
+    @property
+    def rf_spend_columns(self) -> tuple[str, ...]:
+        return tuple(channel.spend for channel in self.rf_channels)
+
+    @property
+    def organic_media_columns(self) -> tuple[str, ...]:
+        return tuple(channel.media for channel in self.organic_channels)
+
+    @property
+    def organic_rf_reach_columns(self) -> tuple[str, ...]:
+        return tuple(channel.reach for channel in self.organic_rf_channels)
+
+    @property
+    def organic_rf_frequency_columns(self) -> tuple[str, ...]:
+        return tuple(channel.frequency for channel in self.organic_rf_channels)
+
+    @property
+    def non_media_columns(self) -> tuple[str, ...]:
+        return tuple(channel.media for channel in self.non_media_channels)
+
     def media_to_channel(self) -> dict[str, str]:
         return {channel.media: channel.name for channel in self.channels}
 
     def media_spend_to_channel(self) -> dict[str, str]:
         return {channel.spend: channel.name for channel in self.channels}
+
+    def reach_to_channel(self) -> dict[str, str]:
+        return {channel.reach: channel.name for channel in self.rf_channels}
+
+    def frequency_to_channel(self) -> dict[str, str]:
+        return {channel.frequency: channel.name for channel in self.rf_channels}
+
+    def rf_spend_to_channel(self) -> dict[str, str]:
+        return {channel.spend: channel.name for channel in self.rf_channels}
+
+    def organic_reach_to_channel(self) -> dict[str, str]:
+        return {
+            channel.reach: channel.name for channel in self.organic_rf_channels
+        }
+
+    def organic_frequency_to_channel(self) -> dict[str, str]:
+        return {
+            channel.frequency: channel.name
+            for channel in self.organic_rf_channels
+        }
+
+    def loader_rename_map(self) -> dict[str, str]:
+        """Map columns whose Meridian dataframe loader lacks name mappings."""
+        return {
+            **{
+                channel.media: channel.name
+                for channel in self.organic_channels
+                if channel.media != channel.name
+            },
+            **{
+                channel.media: channel.name
+                for channel in self.non_media_channels
+                if channel.media != channel.name
+            },
+        }
 
 
 @dataclass(frozen=True)
@@ -104,6 +232,10 @@ class PipelineConfig:
 
     # Meridian model knobs (override per client when needed).
     media_prior_type: str = "roi"
+    rf_prior_type: str = "roi"
+    organic_media_prior_type: str = "contribution"
+    organic_rf_prior_type: str = "contribution"
+    non_media_treatments_prior_type: str = "contribution"
     media_effects_dist: str = "log_normal"
     max_lag: int = 8
     # Optional PriorDistribution. Prefer build_media_priors() for client beliefs.

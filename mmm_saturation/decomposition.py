@@ -8,6 +8,7 @@ import pandas as pd
 from meridian.analysis import analyzer
 from meridian.model import model as meridian_model
 
+from mmm_saturation.channel_types import channel_type_by_name
 from mmm_saturation.config import PipelineConfig
 
 SUMMARY_METRICS = ("mean", "ci_lo", "ci_hi")
@@ -15,6 +16,7 @@ CONFIDENCE_LEVEL = 0.90
 NATIONAL_OUTPUT_COLUMNS = (
     "Date",
     "Component",
+    "Component_Type",
     "Expected_KPI_Contribution_Mean",
     "Expected_KPI_Contribution_CI_Lo_90",
     "Expected_KPI_Contribution_CI_Hi_90",
@@ -45,6 +47,7 @@ def extract_historical_kpi_decomposition(
     """
     analysis = analyzer.Analyzer(mmm)
     channel_names = [str(channel) for channel in mmm.input_data.get_all_channels()]
+    channel_types = channel_type_by_name(mmm.input_data)
 
     channel_metrics = analysis.summary_metrics(
         aggregate_geos=aggregate_geos,
@@ -56,6 +59,9 @@ def extract_historical_kpi_decomposition(
     channels = _posterior_summary_frame(
         channel_metrics["incremental_outcome"].sel(channel=channel_names),
     ).rename(columns={"geo": "Geo", "time": "Date", "channel": "Component"})
+    channels["Component_Type"] = (
+        channels["Component"].map(channel_types).fillna("Treatment")
+    )
 
     baseline_metrics = analysis.baseline_summary_metrics(
         aggregate_geos=aggregate_geos,
@@ -67,6 +73,7 @@ def extract_historical_kpi_decomposition(
         baseline_metrics["baseline_outcome"],
     ).rename(columns={"geo": "Geo", "time": "Date"})
     baseline["Component"] = "Baseline"
+    baseline["Component_Type"] = "Baseline"
 
     result = pd.concat([baseline, channels], ignore_index=True).rename(
         columns={
