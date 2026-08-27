@@ -215,6 +215,23 @@ class ControlPrior:
     geo_sd: float | None = None
 
 
+def _normalize_specs(specs, item_type, label: str) -> tuple:
+    """Accept zero, one, or many typed prior specifications."""
+    if specs is None:
+        return ()
+    try:
+        normalized = (specs,) if isinstance(specs, item_type) else tuple(specs)
+    except TypeError as error:
+        raise PriorConfigError(
+            f"{label} must be one {item_type.__name__} or a sequence of them."
+        ) from error
+    if not all(isinstance(spec, item_type) for spec in normalized):
+        raise PriorConfigError(
+            f"{label} must contain only {item_type.__name__} objects."
+        )
+    return normalized
+
+
 def _validate_named_specs(specs, known: set[str], kind: str) -> dict:
     by_name = {}
     for spec in specs:
@@ -451,12 +468,14 @@ def _add_control_priors(
 def build_media_priors(
     schema: DataSchema,
     *,
-    channels: Sequence[ChannelMediaPrior] = (),
-    rf_channels: Sequence[RFMediaPrior] = (),
-    organic_channels: Sequence[OrganicMediaPrior] = (),
-    organic_rf_channels: Sequence[OrganicRFMediaPrior] = (),
-    non_media_channels: Sequence[NonMediaPrior] = (),
-    controls: Sequence[ControlPrior] = (),
+    channels: Sequence[ChannelMediaPrior] | ChannelMediaPrior | None = (),
+    rf_channels: Sequence[RFMediaPrior] | RFMediaPrior | None = (),
+    organic_channels: Sequence[OrganicMediaPrior] | OrganicMediaPrior | None = (),
+    organic_rf_channels: (
+        Sequence[OrganicRFMediaPrior] | OrganicRFMediaPrior | None
+    ) = (),
+    non_media_channels: Sequence[NonMediaPrior] | NonMediaPrior | None = (),
+    controls: Sequence[ControlPrior] | ControlPrior | None = (),
     media_prior_type: str = "roi",
     rf_prior_type: str = "roi",
     organic_media_prior_type: str = "contribution",
@@ -469,6 +488,18 @@ def build_media_priors(
     type. Shape beliefs are independent of that switch. Omitted parameters keep
     Meridian defaults, and returned vectors always follow ``DataSchema`` order.
     """
+    channels = _normalize_specs(channels, ChannelMediaPrior, "channels")
+    rf_channels = _normalize_specs(rf_channels, RFMediaPrior, "rf_channels")
+    organic_channels = _normalize_specs(
+        organic_channels, OrganicMediaPrior, "organic_channels"
+    )
+    organic_rf_channels = _normalize_specs(
+        organic_rf_channels, OrganicRFMediaPrior, "organic_rf_channels"
+    )
+    non_media_channels = _normalize_specs(
+        non_media_channels, NonMediaPrior, "non_media_channels"
+    )
+    controls = _normalize_specs(controls, ControlPrior, "controls")
     kwargs = {}
     _add_media_family(
         kwargs,
@@ -518,7 +549,7 @@ def build_media_priors(
 
 def build_roi_prior(
     schema: DataSchema,
-    specs: Sequence[ChannelRoiPrior],
+    specs: Sequence[ChannelRoiPrior] | ChannelRoiPrior | None,
     *,
     media_prior_type: str = "roi",
 ) -> prior_distribution.PriorDistribution:
@@ -534,6 +565,7 @@ def build_roi_prior(
             f"got {media_prior_type!r}. Use build_media_priors() for "
             "contribution, mroi, or coefficient beliefs."
         )
+    specs = _normalize_specs(specs, ChannelRoiPrior, "specs")
     return build_media_priors(
         schema,
         channels=[

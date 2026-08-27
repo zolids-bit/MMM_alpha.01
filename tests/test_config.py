@@ -71,6 +71,38 @@ class DataSchemaTest(unittest.TestCase):
             }.issubset(schema.required_columns)
         )
 
+    def test_accepts_bare_single_channel_objects(self):
+        schema = DataSchema(
+            controls=(),
+            channels=MediaChannel("Paid", "paid_media", "paid_spend"),
+            rf_channels=RFChannel("RF", "reach", "frequency", "rf_spend"),
+            organic_channels=OrganicChannel("Organic", "organic_media"),
+            organic_rf_channels=OrganicRFChannel(
+                "Organic RF", "organic_reach", "organic_frequency"
+            ),
+            non_media_channels=NonMediaChannel("Promotion", "promotion"),
+        )
+
+        self.assertEqual([channel.name for channel in schema.all_channels], [
+            "Paid",
+            "RF",
+            "Organic",
+            "Organic RF",
+            "Promotion",
+        ])
+        self.assertTrue(
+            all(
+                isinstance(configured, tuple)
+                for configured in (
+                    schema.channels,
+                    schema.rf_channels,
+                    schema.organic_channels,
+                    schema.organic_rf_channels,
+                    schema.non_media_channels,
+                )
+            )
+        )
+
     def test_default_model_settings_are_convergence_ready(self):
         config = PipelineConfig()
 

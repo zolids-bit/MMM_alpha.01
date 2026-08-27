@@ -83,6 +83,38 @@ class DataSchema:
     organic_rf_channels: tuple[OrganicRFChannel, ...] = ()
     non_media_channels: tuple[NonMediaChannel, ...] = ()
 
+    def __post_init__(self) -> None:
+        """Normalize bare channel objects and other iterables to tuples."""
+        channel_fields = (
+            ("channels", MediaChannel),
+            ("rf_channels", RFChannel),
+            ("organic_channels", OrganicChannel),
+            ("organic_rf_channels", OrganicRFChannel),
+            ("non_media_channels", NonMediaChannel),
+        )
+        for field_name, channel_type in channel_fields:
+            configured = getattr(self, field_name)
+            try:
+                normalized = (
+                    ()
+                    if configured is None
+                    else (
+                        (configured,)
+                        if isinstance(configured, channel_type)
+                        else tuple(configured)
+                    )
+                )
+            except TypeError as error:
+                raise TypeError(
+                    f"{field_name} must be one {channel_type.__name__} "
+                    "or an iterable of them."
+                ) from error
+            if not all(isinstance(channel, channel_type) for channel in normalized):
+                raise TypeError(
+                    f"{field_name} must contain only {channel_type.__name__} objects."
+                )
+            object.__setattr__(self, field_name, normalized)
+
     @property
     def required_columns(self) -> tuple[str, ...]:
         return (
