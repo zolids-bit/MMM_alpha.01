@@ -29,7 +29,7 @@ def _log_sampling_progress(stop: threading.Event, interval_seconds: float) -> No
 def build_model_spec(config: PipelineConfig) -> spec.ModelSpec:
     """Configure Meridian with client-overridable priors and Hill saturation."""
     prior = config.prior if config.prior is not None else prior_distribution.PriorDistribution()
-    return spec.ModelSpec(
+    model_args = dict(
         prior=prior,
         media_effects_dist=config.media_effects_dist,
         media_prior_type=config.media_prior_type,
@@ -42,6 +42,10 @@ def build_model_spec(config: PipelineConfig) -> spec.ModelSpec:
         max_lag=config.max_lag,
         knots=config.n_knots,
     )
+    non_media_baselines = config.schema.non_media_baseline_values()
+    if non_media_baselines is not None:
+        model_args["non_media_baseline_values"] = non_media_baselines
+    return spec.ModelSpec(**model_args)
 
 
 def train_meridian_model(

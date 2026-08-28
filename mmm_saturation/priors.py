@@ -197,7 +197,7 @@ class OrganicRFMediaPrior:
 
 @dataclass(frozen=True)
 class NonMediaPrior:
-    """Contribution/coefficient belief and geo variation for non-media."""
+    """Non-media effect belief; counterfactual baseline lives on its channel."""
 
     name: str
     contribution: PriorBelief | None = None

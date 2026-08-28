@@ -35,6 +35,7 @@ def _posterior_summary_frame(data) -> pd.DataFrame:
 
 def extract_historical_kpi_decomposition(
     mmm: meridian_model.Meridian,
+    config: PipelineConfig,
     aggregate_geos: bool = True,
 ) -> pd.DataFrame:
     """
@@ -48,6 +49,7 @@ def extract_historical_kpi_decomposition(
     analysis = analyzer.Analyzer(mmm)
     channel_names = [str(channel) for channel in mmm.input_data.get_all_channels()]
     channel_types = channel_type_by_name(mmm.input_data)
+    non_media_baselines = config.schema.non_media_baseline_values()
 
     channel_metrics = analysis.summary_metrics(
         aggregate_geos=aggregate_geos,
@@ -55,6 +57,7 @@ def extract_historical_kpi_decomposition(
         include_non_paid_channels=True,
         use_kpi=True,
         confidence_level=CONFIDENCE_LEVEL,
+        non_media_baseline_values=non_media_baselines,
     )
     channels = _posterior_summary_frame(
         channel_metrics["incremental_outcome"].sel(channel=channel_names),
@@ -68,6 +71,7 @@ def extract_historical_kpi_decomposition(
         aggregate_times=False,
         use_kpi=True,
         confidence_level=CONFIDENCE_LEVEL,
+        non_media_baseline_values=non_media_baselines,
     )
     baseline = _posterior_summary_frame(
         baseline_metrics["baseline_outcome"],

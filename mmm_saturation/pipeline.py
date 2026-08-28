@@ -53,6 +53,7 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     logger.info("Phase 5/8: extracting historical KPI decomposition.")
     decomposition_df = extract_historical_kpi_decomposition(
         mmm,
+        config,
         aggregate_geos=config.aggregate_geos,
     )
     decomposition_path = save_historical_kpi_decomposition(decomposition_df, config)

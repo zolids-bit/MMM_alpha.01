@@ -137,8 +137,8 @@ For a real file, map whatever headers exist:
 - `rf_channels`: `RFChannel(name, reach, frequency, spend)` for paid RF
 - `organic_channels`: `OrganicChannel(name, media)` for spendless activity
 - `organic_rf_channels`: `OrganicRFChannel(name, reach, frequency)`
-- `non_media_channels`: `NonMediaChannel(name, media)` for intervenable
-  treatments such as price or promotion
+- `non_media_channels`: `NonMediaChannel(name, media, baseline=None)` for
+  intervenable treatments such as price or promotion
 - `controls`: covariates that remain in Meridian's baseline, not attributed
   treatments
 
@@ -147,6 +147,11 @@ organic/non-media-only model is not supported. Channel display names must be
 unique across all families. Negative media/RF execution or spend, incomplete
 panels, duplicate geo-date rows, zero-spend paid channels, and zero-variance
 treatments are rejected before fitting. Non-media values may be signed.
+
+`baseline` is the non-media counterfactual in the CSV's original units:
+`0.0` means “off,” `"min"`/`None` means the lightest observed treatment, and
+`"max"` means the largest observed value. For a one-item tuple, retain the
+comma: `non_media_channels=(NonMediaChannel(...),)`.
 
 ## Customize per analysis
 
@@ -188,7 +193,9 @@ schema = DataSchema(
     organic_rf_channels=(
         OrganicRFChannel("Organic RF", "organic_reach", "organic_frequency"),
     ),
-    non_media_channels=(NonMediaChannel("Promotion", "promotion_index"),),
+    non_media_channels=(
+        NonMediaChannel("Promotion", "promotion_index", baseline=0.0),
+    ),
     controls=("promo_index", "price_index"),
 )
 ```
@@ -227,8 +234,7 @@ prior = build_media_priors(
     non_media_channels=[
         NonMediaPrior(
             "Promotion",
-            coefficient=PriorBelief(mean=0.2, sd=0.1),
-            geo_sd=0.5,
+            contribution=PriorBelief(mean=0.10, sd=0.05),
         ),
     ],
     controls=[
@@ -243,7 +249,7 @@ prior = build_media_priors(
     rf_prior_type="roi",
     organic_media_prior_type="contribution",
     organic_rf_prior_type="contribution",
-    non_media_treatments_prior_type="coefficient",
+    non_media_treatments_prior_type="contribution",
 )
 config = PipelineConfig(
     schema=schema,
@@ -251,7 +257,7 @@ config = PipelineConfig(
     rf_prior_type="roi",
     organic_media_prior_type="contribution",
     organic_rf_prior_type="contribution",
-    non_media_treatments_prior_type="coefficient",
+    non_media_treatments_prior_type="contribution",
     prior=prior,
 )
 ```
@@ -277,6 +283,12 @@ channel and control settings below.
 - **Controls**: `mean` and `sd` describe the average control effect and its
   uncertainty on Meridian's model scale. Optional `geo_sd` sets `xi_c`, the
   amount that the control coefficient can vary across geos.
+
+Baseline and contribution are separate knobs. “Turn discounts off and KPI
+drops about 10%” means `NonMediaChannel(..., baseline=0.0)` plus
+`NonMediaPrior(..., contribution=PriorBelief(mean=0.10, sd=...))`. Meridian's
+default minimum baseline measures against the lightest observed discount, not
+necessarily against no discount.
 
 `PriorBelief(mean=..., sd=...)` or `PriorBelief(low=..., high=...)` supplies the
 distribution. ROI/mROI and positive coefficients use positive distributions;
@@ -340,7 +352,7 @@ diagnostics = validate_convergence(
     max_rhat=config.max_rhat,
     min_ess=config.min_ess,
 )
-decomposition = extract_historical_kpi_decomposition(mmm)
+decomposition = extract_historical_kpi_decomposition(mmm, config)
 mroi = extract_channel_mroi(mmm)
 response_curves = extract_saturation_response_curves(
     mmm,

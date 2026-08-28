@@ -8,13 +8,9 @@ from pathlib import Path
 import pandas as pd
 from meridian.data import load
 
-from mmm_saturation.config import PipelineConfig
+from mmm_saturation.config import DataValidationError, PipelineConfig
 
 logger = logging.getLogger(__name__)
-
-
-class DataValidationError(ValueError):
-    """Raised when client input does not meet pipeline requirements."""
 
 
 def _optional_columns(columns: tuple[str, ...]) -> list[str] | None:
@@ -77,6 +73,7 @@ def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
             "Configure at least one paid media or paid RF channel; Meridian "
             "does not support an organic/non-media-only model."
         )
+    schema.non_media_baseline_values()
     _validate_schema_mappings(df, config)
 
     missing = [col for col in schema.required_columns if col not in df.columns]

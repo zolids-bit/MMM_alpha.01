@@ -5,6 +5,7 @@ import arviz as az
 import numpy as np
 
 from mmm_saturation.config import (
+    DataValidationError,
     DataSchema,
     MediaChannel,
     NonMediaChannel,
@@ -102,6 +103,47 @@ class DataSchemaTest(unittest.TestCase):
                 )
             )
         )
+
+    def test_non_media_baselines_reach_model_spec_in_schema_order(self):
+        schema = DataSchema(
+            controls=("seasonality",),
+            non_media_channels=(
+                NonMediaChannel("Discounts", "discount", baseline=0.0),
+                NonMediaChannel("Promotion", "promotion"),
+            ),
+        )
+
+        self.assertEqual(
+            schema.non_media_baseline_values(),
+            [0.0, "min"],
+        )
+        self.assertEqual(
+            build_model_spec(PipelineConfig(schema=schema)).non_media_baseline_values,
+            [0.0, "min"],
+        )
+        self.assertEqual(schema.controls, ("seasonality",))
+
+    def test_default_non_media_baseline_keeps_meridian_min(self):
+        schema = DataSchema(
+            non_media_channels=(
+                NonMediaChannel("Discounts", "discount", baseline=None),
+            ),
+        )
+
+        self.assertIsNone(schema.non_media_baseline_values())
+        self.assertIsNone(
+            build_model_spec(PipelineConfig(schema=schema)).non_media_baseline_values
+        )
+
+    def test_invalid_non_media_baseline_raises(self):
+        schema = DataSchema(
+            non_media_channels=(
+                NonMediaChannel("Discounts", "discount", baseline="average"),
+            ),
+        )
+
+        with self.assertRaisesRegex(DataValidationError, "baseline"):
+            schema.non_media_baseline_values()
 
     def test_default_model_settings_are_convergence_ready(self):
         config = PipelineConfig()

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import xarray as xr
 
+from mmm_saturation.config import DataSchema, NonMediaChannel, PipelineConfig
 from mmm_saturation.decomposition import extract_historical_kpi_decomposition
 
 
@@ -69,7 +70,7 @@ class HistoricalDecompositionTest(unittest.TestCase):
             "mmm_saturation.decomposition.analyzer.Analyzer",
             return_value=analysis,
         ):
-            result = extract_historical_kpi_decomposition(mmm)
+            result = extract_historical_kpi_decomposition(mmm, PipelineConfig())
 
         self.assertEqual(len(result), 6)
         self.assertEqual(
@@ -131,6 +132,17 @@ class HistoricalDecompositionTest(unittest.TestCase):
                 get_all_channels=lambda: ["Google Ads"],
             )
         )
+        config = PipelineConfig(
+            schema=DataSchema(
+                non_media_channels=(
+                    NonMediaChannel(
+                        "Discounts",
+                        "discount",
+                        baseline=0.0,
+                    ),
+                )
+            )
+        )
 
         with patch(
             "mmm_saturation.decomposition.analyzer.Analyzer",
@@ -138,6 +150,7 @@ class HistoricalDecompositionTest(unittest.TestCase):
         ):
             result = extract_historical_kpi_decomposition(
                 mmm,
+                config,
                 aggregate_geos=False,
             )
 
@@ -150,6 +163,14 @@ class HistoricalDecompositionTest(unittest.TestCase):
             include_non_paid_channels=True,
             use_kpi=True,
             confidence_level=0.90,
+            non_media_baseline_values=[0.0],
+        )
+        analysis.baseline_summary_metrics.assert_called_once_with(
+            aggregate_geos=False,
+            aggregate_times=False,
+            use_kpi=True,
+            confidence_level=0.90,
+            non_media_baseline_values=[0.0],
         )
 
 

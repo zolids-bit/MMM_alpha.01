@@ -9,6 +9,10 @@ from typing import Any
 import numpy as np
 
 
+class DataValidationError(ValueError):
+    """Raised when schema or client data cannot be translated to Meridian."""
+
+
 @dataclass(frozen=True)
 class MediaChannel:
     """Client column mapping for one paid-media channel."""
@@ -47,10 +51,11 @@ class OrganicRFChannel:
 
 @dataclass(frozen=True)
 class NonMediaChannel:
-    """Client column mapping for one intervenable non-media treatment."""
+    """Non-media column and its counterfactual level in original input units."""
 
     name: str
     media: str
+    baseline: float | str | None = None
 
 
 @dataclass(frozen=True)
@@ -184,6 +189,38 @@ class DataSchema:
     @property
     def non_media_columns(self) -> tuple[str, ...]:
         return tuple(channel.media for channel in self.non_media_channels)
+
+    def non_media_baseline_values(self) -> list[float | str] | None:
+        """Return channel-ordered Meridian baselines, defaulting omissions to min.
+
+        ``None`` for every channel omits the ModelSpec argument so Meridian uses
+        its native minimum-value baseline. Once any baseline is explicit,
+        unspecified peers become ``"min"`` in the aligned list.
+        """
+        values: list[float | str | None] = []
+        for channel in self.non_media_channels:
+            baseline = channel.baseline
+            if isinstance(baseline, str):
+                if baseline not in {"min", "max"}:
+                    raise DataValidationError(
+                        f"{channel.name}: non-media baseline must be 'min', "
+                        f"'max', or numeric; got {baseline!r}."
+                    )
+                values.append(baseline)
+            elif baseline is None:
+                values.append(None)
+            elif isinstance(baseline, (int, float, np.number)) and not isinstance(
+                baseline, (bool, np.bool_)
+            ):
+                values.append(float(baseline))
+            else:
+                raise DataValidationError(
+                    f"{channel.name}: non-media baseline must be 'min', "
+                    f"'max', or numeric; got {baseline!r}."
+                )
+        if not values or all(value is None for value in values):
+            return None
+        return ["min" if value is None else value for value in values]
 
     def media_to_channel(self) -> dict[str, str]:
         return {channel.media: channel.name for channel in self.channels}
