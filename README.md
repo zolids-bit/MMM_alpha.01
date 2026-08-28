@@ -262,6 +262,12 @@ config = PipelineConfig(
 )
 ```
 
+Time-effect knots default to Meridian Automatic Knot Selection
+(`enable_aks=True`, `n_knots=None`). Pass an integer `n_knots` to turn AKS
+off and use that equally spaced count. `enable_aks=False` with
+`n_knots=None` is Meridian's non-AKS default (1 knot nationally, one per week
+for a geo model).
+
 ## Priors per analysis
 
 Priors are beliefs, not truth. Customize them only from lift tests, previous
@@ -402,6 +408,7 @@ inspect intermediate objects.
 ## Meridian references
 
 - [Run the model](https://developers.google.com/meridian/docs/user-guide/run-model)
+- [Set knots](https://developers.google.com/meridian/docs/advanced-modeling/setting-knots)
 - [Plot media visualizations](https://developers.google.com/meridian/docs/user-guide/plot-media-visualizations)
 - [Plot optimization visualizations](https://developers.google.com/meridian/docs/user-guide/plot-optimization-visualizations)
 - [Interpret response curves](https://developers.google.com/meridian/docs/advanced-modeling/interpret-visualizations)

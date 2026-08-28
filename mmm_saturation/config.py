@@ -291,8 +291,10 @@ class PipelineConfig:
     n_burnin: int = 1000
     n_keep: int = 2000
     max_tree_depth: int = 10
-    # Reduce weekly time-effect overparameterization (104 weeks -> 26 knots).
-    n_knots: int = None
+    # Time-effect knots. None + enable_aks=True (default) lets Meridian AKS
+    # choose count and placement. A non-None integer overrides AKS.
+    n_knots: int | None = None
+    enable_aks: bool = True
     progress_interval_seconds: float = 30.0
     max_rhat: float = 1.1
     min_ess: float = 400

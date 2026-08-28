@@ -149,7 +149,8 @@ class DataSchemaTest(unittest.TestCase):
         config = PipelineConfig()
 
         self.assertEqual(config.n_chains, 4)
-        self.assertEqual(config.n_knots, 26)
+        self.assertIsNone(config.n_knots)
+        self.assertTrue(config.enable_aks)
         self.assertTrue(config.aggregate_geos)
         self.assertEqual(config.optimization_csv, "optimal_budget_allocation.csv")
         self.assertEqual(config.channel_period_summary_csv, "channel_period_summary.csv")
@@ -163,7 +164,21 @@ class DataSchemaTest(unittest.TestCase):
         )
         self.assertEqual(config.optimization, OptimizationConfig())
         self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
-        self.assertEqual(build_model_spec(config).knots, 26)
+        spec = build_model_spec(config)
+        self.assertTrue(spec.enable_aks)
+        self.assertIsNone(spec.knots)
+
+    def test_integer_n_knots_overrides_automatic_knot_selection(self):
+        spec = build_model_spec(PipelineConfig(enable_aks=True, n_knots=13))
+
+        self.assertEqual(spec.knots, 13)
+        self.assertFalse(spec.enable_aks)
+
+    def test_aks_off_with_no_knot_count_keeps_meridian_default(self):
+        spec = build_model_spec(PipelineConfig(enable_aks=False, n_knots=None))
+
+        self.assertFalse(spec.enable_aks)
+        self.assertIsNone(spec.knots)
 
     def test_custom_schema_and_prior_knobs_survive_into_config(self):
         schema = DataSchema(
@@ -213,6 +228,7 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(model_spec.media_effects_dist, "normal")
         self.assertEqual(model_spec.max_lag, 4)
         self.assertEqual(model_spec.knots, 13)
+        self.assertFalse(model_spec.enable_aks)
 
 
 class DiagnosticsTest(unittest.TestCase):

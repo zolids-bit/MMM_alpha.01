@@ -40,8 +40,12 @@ def build_model_spec(config: PipelineConfig) -> spec.ModelSpec:
         saturation_spec="hill",
         adstock_decay_spec="geometric",
         max_lag=config.max_lag,
-        knots=config.n_knots,
     )
+    if config.n_knots is not None:
+        model_args["knots"] = config.n_knots
+        model_args["enable_aks"] = False
+    else:
+        model_args["enable_aks"] = config.enable_aks
     non_media_baselines = config.schema.non_media_baseline_values()
     if non_media_baselines is not None:
         model_args["non_media_baseline_values"] = non_media_baselines

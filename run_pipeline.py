@@ -45,7 +45,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--adapt", type=int, default=1000)
     parser.add_argument("--burnin", type=int, default=1000)
     parser.add_argument("--keep", type=int, default=2000)
-    parser.add_argument("--knots", type=int, default=26)
+    parser.add_argument(
+        "--knots",
+        type=int,
+        default=None,
+        help=(
+            "Equally spaced knot count. Omit to use Meridian Automatic Knot "
+            "Selection (enable_aks=True)."
+        ),
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--progress-interval",
