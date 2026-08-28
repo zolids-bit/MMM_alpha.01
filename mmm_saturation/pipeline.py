@@ -18,12 +18,19 @@ from mmm_saturation.decomposition import (
     save_historical_kpi_decomposition,
 )
 from mmm_saturation.diagnostics import save_diagnostics, validate_convergence
+from mmm_saturation.media_summary import (
+    extract_adstock_decay,
+    extract_channel_period_summary,
+    extract_hill_tables,
+    save_media_visualization_tables,
+)
 from mmm_saturation.mock_data import generate_mock_marketing_data
 from mmm_saturation.model import train_meridian_model
 from mmm_saturation.mroi import extract_channel_mroi, save_channel_mroi
 from mmm_saturation.optimization import (
-    extract_optimal_budget_allocation,
+    extract_optimization_outputs,
     save_optimal_budget_allocation,
+    save_optimization_visualization_tables,
 )
 from mmm_saturation.saturation import (
     extract_hill_posterior_parameters,
@@ -36,21 +43,21 @@ logger = logging.getLogger(__name__)
 
 def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     """Shared core: validated dataframe -> trained model -> CSV outputs."""
-    logger.info("Phase 1/8: validating client data.")
+    logger.info("Phase 1/9: validating client data.")
     prepared = prepare_client_dataframe(df, config)
-    logger.info("Phase 2/8: building Meridian input data.")
+    logger.info("Phase 2/9: building Meridian input data.")
     input_data = load_meridian_input_data(prepared, config)
-    logger.info("Phase 3/8: training Meridian model.")
+    logger.info("Phase 3/9: training Meridian model.")
     mmm = train_meridian_model(input_data, config)
 
-    logger.info("Phase 4/8: validating posterior convergence.")
+    logger.info("Phase 4/9: validating posterior convergence.")
     diagnostics_df = validate_convergence(
         mmm,
         max_rhat=config.max_rhat,
         min_ess=config.min_ess,
     )
 
-    logger.info("Phase 5/8: extracting historical KPI decomposition.")
+    logger.info("Phase 5/9: extracting historical KPI decomposition.")
     decomposition_df = extract_historical_kpi_decomposition(
         mmm,
         config,
@@ -58,14 +65,14 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     )
     decomposition_path = save_historical_kpi_decomposition(decomposition_df, config)
 
-    logger.info("Phase 6/8: extracting channel mROI.")
+    logger.info("Phase 6/9: extracting channel mROI.")
     mroi_df = extract_channel_mroi(
         mmm,
         aggregate_geos=config.aggregate_geos,
     )
     mroi_path = save_channel_mroi(mroi_df, config)
 
-    logger.info("Phase 7/8: extracting spend-response outputs.")
+    logger.info("Phase 7/9: extracting spend-response outputs.")
     hill_params_df = extract_hill_posterior_parameters(mmm)
     response_curves_df = extract_saturation_response_curves(
         mmm,
@@ -74,9 +81,27 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     )
     output_paths = save_saturation_outputs(response_curves_df, hill_params_df, config)
 
-    logger.info("Phase 8/8: extracting optimal budget allocation.")
-    optimization_df = extract_optimal_budget_allocation(mmm, config)
+    logger.info("Phase 8/9: extracting fitted-media visualization tables.")
+    channel_period_summary_df = extract_channel_period_summary(mmm, config)
+    adstock_decay_df = extract_adstock_decay(mmm, config)
+    hill_curves_df, hill_media_histogram_df = extract_hill_tables(mmm)
+    media_summary_paths = save_media_visualization_tables(
+        channel_period_summary_df,
+        adstock_decay_df,
+        hill_curves_df,
+        hill_media_histogram_df,
+        config,
+    )
+
+    logger.info("Phase 9/9: extracting optimization visualization tables.")
+    optimization_outputs = extract_optimization_outputs(mmm, config)
+    optimization_df = optimization_outputs["optimization"]
     optimization_path = save_optimal_budget_allocation(optimization_df, config)
+    optimization_visualization_paths = save_optimization_visualization_tables(
+        optimization_outputs["optimization_channel"],
+        optimization_outputs["optimization_response_curves"],
+        config,
+    )
 
     diagnostics_path = save_diagnostics(
         diagnostics_df,
@@ -90,14 +115,24 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
         "decomposition": decomposition_df,
         "mroi": mroi_df,
         "optimization": optimization_df,
+        "optimization_channel": optimization_outputs["optimization_channel"],
+        "optimization_response_curves": optimization_outputs[
+            "optimization_response_curves"
+        ],
         "response_curves": response_curves_df,
         "hill_parameters": hill_params_df,
+        "channel_period_summary": channel_period_summary_df,
+        "adstock_decay": adstock_decay_df,
+        "hill_curves": hill_curves_df,
+        "hill_media_histogram": hill_media_histogram_df,
         "diagnostics": diagnostics_df,
         "response_curves_path": output_paths["response_curves_path"],
         "hill_parameters_path": output_paths["hill_parameters_path"],
         "decomposition_path": decomposition_path,
         "mroi_path": mroi_path,
         "optimization_path": optimization_path,
+        **media_summary_paths,
+        **optimization_visualization_paths,
         "diagnostics_path": diagnostics_path,
     }
 

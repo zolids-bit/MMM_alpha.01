@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from meridian.analysis import optimizer
 from meridian.model import model as meridian_model
@@ -25,6 +26,45 @@ OUTPUT_COLUMNS = (
     "Historical_Expected_KPI",
     "Optimal_Expected_KPI",
     "KPI_Lift_Pct",
+)
+CHANNEL_OUTPUT_COLUMNS = (
+    "Optimization_Period",
+    "Start_Date",
+    "End_Date",
+    "Target_Geo",
+    "Channel",
+    "Channel_Type",
+    "Spend_Current",
+    "Spend_Optimized",
+    "Spend_Delta",
+    "Pct_Budget_Current",
+    "Pct_Budget_Optimized",
+    "Incremental_KPI_Current",
+    "Incremental_KPI_Optimized",
+    "Incremental_KPI_Delta",
+    "Constraint_Min_Spend",
+    "Constraint_Max_Spend",
+)
+CURVE_OUTPUT_COLUMNS = (
+    "Optimization_Period",
+    "Start_Date",
+    "End_Date",
+    "Target_Geo",
+    "Channel",
+    "Channel_Type",
+    "Spend_Multiplier",
+    "Spend_Amount",
+    "Expected_KPI_Mean",
+    "Expected_KPI_CI_Lo_90",
+    "Expected_KPI_CI_Hi_90",
+    "Is_Curve_Point",
+    "Is_Current",
+    "Is_Optimized",
+    "Constraint_Min_Spend",
+    "Constraint_Max_Spend",
+    "Constraint_Min_Multiplier",
+    "Constraint_Max_Multiplier",
+    "Within_Constraint",
 )
 
 
@@ -139,18 +179,249 @@ def _allocation_frame(
     return frame.loc[:, OUTPUT_COLUMNS]
 
 
-def extract_optimal_budget_allocation(
+def _broadcast(values, size: int) -> np.ndarray:
+    return np.broadcast_to(np.asarray(values, dtype=float), (size,)).copy()
+
+
+def _channel_frame(
+    results,
+    period: str,
+    start: str,
+    end: str,
+    geo: str,
+    channel_types: dict[str, str],
+) -> pd.DataFrame:
+    """Flatten channel allocations, outcomes, and optimizer constraints."""
+    current = results.nonoptimized_data
+    optimized = results.optimized_data
+    channels = current.channel.values.astype(str)
+    current_spend = np.asarray(_mean_values(current, "spend"), dtype=float)
+    optimized_spend = np.asarray(_mean_values(optimized, "spend"), dtype=float)
+    lower_factor, upper_factor = results.spend_bounds
+    lower_factor = _broadcast(lower_factor, len(channels))
+    upper_factor = _broadcast(upper_factor, len(channels))
+    current_total = current_spend.sum()
+    optimized_total = optimized_spend.sum()
+    frame = pd.DataFrame(
+        {
+            "Optimization_Period": period,
+            "Start_Date": start,
+            "End_Date": end,
+            "Target_Geo": geo,
+            "Channel": channels,
+            "Channel_Type": [
+                channel_types.get(channel, "Paid Channel") for channel in channels
+            ],
+            "Spend_Current": current_spend,
+            "Spend_Optimized": optimized_spend,
+            "Pct_Budget_Current": (
+                current_spend / current_total * 100
+                if current_total
+                else np.full(len(channels), np.nan)
+            ),
+            "Pct_Budget_Optimized": (
+                optimized_spend / optimized_total * 100
+                if optimized_total
+                else np.full(len(channels), np.nan)
+            ),
+            "Incremental_KPI_Current": _mean_values(
+                current, "incremental_outcome"
+            ),
+            "Incremental_KPI_Optimized": _mean_values(
+                optimized, "incremental_outcome"
+            ),
+            "Constraint_Min_Spend": lower_factor * current_spend,
+            "Constraint_Max_Spend": upper_factor * current_spend,
+        }
+    )
+    frame["Spend_Delta"] = frame["Spend_Optimized"] - frame["Spend_Current"]
+    frame["Incremental_KPI_Delta"] = (
+        frame["Incremental_KPI_Optimized"] - frame["Incremental_KPI_Current"]
+    )
+    return frame.loc[:, CHANNEL_OUTPUT_COLUMNS]
+
+
+def _metric_vector(dataset, variable: str, metric: str) -> np.ndarray:
+    values = dataset[variable]
+    if "metric" in values.dims:
+        values = values.sel(metric=metric)
+    return np.asarray(values.values, dtype=float)
+
+
+def _curve_frame(
+    results,
+    period: str,
+    start: str,
+    end: str,
+    geo: str,
+    channel_types: dict[str, str],
+) -> pd.DataFrame:
+    """Flatten response curves with exact scenario points and spend bounds."""
+    response = results.get_response_curves()
+    current = results.nonoptimized_data
+    optimized = results.optimized_data
+    channels = current.channel.values.astype(str)
+    current_spend = np.asarray(_mean_values(current, "spend"), dtype=float)
+    optimized_spend = np.asarray(_mean_values(optimized, "spend"), dtype=float)
+    spend_ratio = _broadcast(results.spend_ratio, len(channels))
+    lower_factor, upper_factor = results.spend_bounds
+    lower_factor = _broadcast(lower_factor, len(channels))
+    upper_factor = _broadcast(upper_factor, len(channels))
+    historical_spend = np.divide(
+        current_spend,
+        spend_ratio,
+        out=np.full_like(current_spend, np.nan),
+        where=spend_ratio != 0,
+    )
+
+    rows = []
+    for index, channel in enumerate(channels):
+        multipliers = np.asarray(response.spend_multiplier.values, dtype=float)
+        spend = np.asarray(
+            response["spend"].sel(channel=channel).values,
+            dtype=float,
+        )
+        means = _metric_vector(
+            response["incremental_outcome"].sel(channel=channel).to_dataset(
+                name="incremental_outcome"
+            ),
+            "incremental_outcome",
+            "mean",
+        )
+        ci_lo = _metric_vector(
+            response["incremental_outcome"].sel(channel=channel).to_dataset(
+                name="incremental_outcome"
+            ),
+            "incremental_outcome",
+            "ci_lo",
+        )
+        ci_hi = _metric_vector(
+            response["incremental_outcome"].sel(channel=channel).to_dataset(
+                name="incremental_outcome"
+            ),
+            "incremental_outcome",
+            "ci_hi",
+        )
+        constraint_min = lower_factor[index] * current_spend[index]
+        constraint_max = upper_factor[index] * current_spend[index]
+        min_multiplier = lower_factor[index] * spend_ratio[index]
+        max_multiplier = upper_factor[index] * spend_ratio[index]
+        channel_rows = [
+            {
+                "Optimization_Period": period,
+                "Start_Date": start,
+                "End_Date": end,
+                "Target_Geo": geo,
+                "Channel": channel,
+                "Channel_Type": channel_types.get(channel, "Paid Channel"),
+                "Spend_Multiplier": multiplier,
+                "Spend_Amount": amount,
+                "Expected_KPI_Mean": mean,
+                "Expected_KPI_CI_Lo_90": low,
+                "Expected_KPI_CI_Hi_90": high,
+                "Is_Curve_Point": True,
+                "Is_Current": False,
+                "Is_Optimized": False,
+                "Constraint_Min_Spend": constraint_min,
+                "Constraint_Max_Spend": constraint_max,
+                "Constraint_Min_Multiplier": min_multiplier,
+                "Constraint_Max_Multiplier": max_multiplier,
+                "Within_Constraint": constraint_min <= amount <= constraint_max,
+            }
+            for multiplier, amount, mean, low, high in zip(
+                multipliers,
+                spend,
+                means,
+                ci_lo,
+                ci_hi,
+                strict=True,
+            )
+        ]
+        points = (
+            (
+                current_spend[index],
+                spend_ratio[index],
+                current,
+                "Is_Current",
+            ),
+            (
+                optimized_spend[index],
+                (
+                    optimized_spend[index] / historical_spend[index]
+                    if historical_spend[index]
+                    else np.nan
+                ),
+                optimized,
+                "Is_Optimized",
+            ),
+        )
+        for amount, multiplier, dataset, flag in points:
+            matching = next(
+                (
+                    row
+                    for row in channel_rows
+                    if np.isclose(row["Spend_Amount"], amount, rtol=1e-9, atol=1e-9)
+                ),
+                None,
+            )
+            if matching is None:
+                matching = {
+                    "Optimization_Period": period,
+                    "Start_Date": start,
+                    "End_Date": end,
+                    "Target_Geo": geo,
+                    "Channel": channel,
+                    "Channel_Type": channel_types.get(channel, "Paid Channel"),
+                    "Spend_Multiplier": multiplier,
+                    "Spend_Amount": amount,
+                    "Expected_KPI_Mean": _metric_vector(
+                        dataset.sel(channel=channel),
+                        "incremental_outcome",
+                        "mean",
+                    ).item(),
+                    "Expected_KPI_CI_Lo_90": _metric_vector(
+                        dataset.sel(channel=channel),
+                        "incremental_outcome",
+                        "ci_lo",
+                    ).item(),
+                    "Expected_KPI_CI_Hi_90": _metric_vector(
+                        dataset.sel(channel=channel),
+                        "incremental_outcome",
+                        "ci_hi",
+                    ).item(),
+                    "Is_Curve_Point": False,
+                    "Is_Current": False,
+                    "Is_Optimized": False,
+                    "Constraint_Min_Spend": constraint_min,
+                    "Constraint_Max_Spend": constraint_max,
+                    "Constraint_Min_Multiplier": min_multiplier,
+                    "Constraint_Max_Multiplier": max_multiplier,
+                    "Within_Constraint": constraint_min <= amount <= constraint_max,
+                }
+                channel_rows.append(matching)
+            matching[flag] = True
+        rows.extend(channel_rows)
+    return (
+        pd.DataFrame(rows)
+        .loc[:, CURVE_OUTPUT_COLUMNS]
+        .sort_values(
+            ["Optimization_Period", "Target_Geo", "Channel", "Spend_Amount"],
+            ignore_index=True,
+        )
+    )
+
+
+def _optimization_scenarios(
     mmm: meridian_model.Meridian,
     config: PipelineConfig,
-) -> pd.DataFrame:
-    """Return monthly KPI-maximizing reallocations under business constraints."""
+):
+    """Run each configured scenario once and retain its Meridian result."""
     settings = config.optimization
     windows = _optimization_windows(mmm, settings.target_dates)
     selected_geos = _selected_geos(mmm, settings.target_geo)
     constraints = _spend_constraints(mmm, settings.locked_channels)
-    channel_types = channel_type_by_name(mmm.input_data)
     budget_optimizer = optimizer.BudgetOptimizer(mmm)
-    frames = []
+    scenarios = []
     for period, start, end in windows:
         arguments = {
             "fixed_budget": True,
@@ -165,18 +436,63 @@ def extract_optimal_budget_allocation(
             arguments["spend_constraint_lower"], arguments["spend_constraint_upper"] = (
                 constraints
             )
-        results = budget_optimizer.optimize(**arguments)
-        frames.append(
-            _allocation_frame(
-                results,
+        if settings.optimization_budget is not None:
+            if settings.optimization_budget <= 0:
+                raise ValueError("optimization_budget must be positive.")
+            arguments["budget"] = float(settings.optimization_budget)
+        scenarios.append(
+            (
                 period,
                 start,
                 end,
                 settings.target_geo or "All Geos",
-                channel_types,
+                budget_optimizer.optimize(**arguments),
             )
         )
-    return pd.concat(frames, ignore_index=True)
+    return scenarios
+
+
+def extract_optimal_budget_allocation(
+    mmm: meridian_model.Meridian,
+    config: PipelineConfig,
+) -> pd.DataFrame:
+    """Return monthly KPI-maximizing reallocations under business constraints."""
+    channel_types = channel_type_by_name(mmm.input_data)
+    return pd.concat(
+        [
+            _allocation_frame(results, period, start, end, geo, channel_types)
+            for period, start, end, geo, results in _optimization_scenarios(
+                mmm, config
+            )
+        ],
+        ignore_index=True,
+    )
+
+
+def extract_optimization_outputs(
+    mmm: meridian_model.Meridian,
+    config: PipelineConfig,
+) -> dict[str, pd.DataFrame]:
+    """Return legacy allocation plus channel and response-curve BI tables."""
+    channel_types = channel_type_by_name(mmm.input_data)
+    legacy_frames = []
+    channel_frames = []
+    curve_frames = []
+    for period, start, end, geo, results in _optimization_scenarios(mmm, config):
+        legacy_frames.append(
+            _allocation_frame(results, period, start, end, geo, channel_types)
+        )
+        channel_frames.append(
+            _channel_frame(results, period, start, end, geo, channel_types)
+        )
+        curve_frames.append(
+            _curve_frame(results, period, start, end, geo, channel_types)
+        )
+    return {
+        "optimization": pd.concat(legacy_frames, ignore_index=True),
+        "optimization_channel": pd.concat(channel_frames, ignore_index=True),
+        "optimization_response_curves": pd.concat(curve_frames, ignore_index=True),
+    }
 
 
 def save_optimal_budget_allocation(
@@ -188,3 +504,28 @@ def save_optimal_budget_allocation(
     path = config.output_dir / config.optimization_csv
     optimization_df.to_csv(path, index=False)
     return path
+
+
+def save_optimization_visualization_tables(
+    optimization_channel: pd.DataFrame,
+    optimization_response_curves: pd.DataFrame,
+    config: PipelineConfig,
+) -> dict[str, Path]:
+    """Write channel and response-curve optimizer visualization tables."""
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    tables = {
+        "optimization_channel_path": (
+            optimization_channel,
+            config.optimization_channel_csv,
+        ),
+        "optimization_response_curves_path": (
+            optimization_response_curves,
+            config.optimization_response_curves_csv,
+        ),
+    }
+    paths = {}
+    for key, (table, filename) in tables.items():
+        path = config.output_dir / filename
+        table.to_csv(path, index=False)
+        paths[key] = path
+    return paths

@@ -10,6 +10,7 @@ import xarray as xr
 from mmm_saturation.config import OptimizationConfig, PipelineConfig
 from mmm_saturation.optimization import (
     extract_optimal_budget_allocation,
+    extract_optimization_outputs,
     save_optimal_budget_allocation,
 )
 
@@ -64,6 +65,35 @@ class BudgetOptimizationTest(unittest.TestCase):
         return SimpleNamespace(
             nonoptimized_data=self.historical,
             optimized_data=self.optimal,
+        )
+
+    def _visual_results(self):
+        response = xr.Dataset(
+            {
+                "spend": (
+                    ("spend_multiplier", "channel"),
+                    [[50.0, 150.0], [100.0, 300.0]],
+                ),
+                "incremental_outcome": (
+                    ("spend_multiplier", "channel", "metric"),
+                    [
+                        [[12.0, 10.0, 14.0], [18.0, 16.0, 20.0]],
+                        [[20.0, 18.0, 22.0], [30.0, 28.0, 32.0]],
+                    ],
+                ),
+            },
+            coords={
+                "spend_multiplier": [0.5, 1.0],
+                "channel": ["Google Ads", "Meta BM"],
+                "metric": ["mean", "ci_lo", "ci_hi"],
+            },
+        )
+        return SimpleNamespace(
+            nonoptimized_data=self.historical,
+            optimized_data=self.optimal,
+            spend_ratio=[1.0, 1.0],
+            spend_bounds=([0.7, 0.7], [1.3, 1.3]),
+            get_response_curves=MagicMock(return_value=response),
         )
 
     def _extract(self, config, side_effect=None):
@@ -190,6 +220,44 @@ class BudgetOptimizationTest(unittest.TestCase):
 
             self.assertEqual(path.name, "optimal_budget_allocation.csv")
             self.assertTrue(path.exists())
+
+    def test_extracts_channel_and_flagged_response_outputs_once(self):
+        results = self._visual_results()
+        optimize = MagicMock(return_value=results)
+        with patch(
+            "mmm_saturation.optimization.optimizer.BudgetOptimizer",
+            return_value=SimpleNamespace(optimize=optimize),
+        ):
+            outputs = extract_optimization_outputs(self.mmm, PipelineConfig())
+
+        optimize.assert_called_once()
+        results.get_response_curves.assert_called_once_with()
+        channel = outputs["optimization_channel"]
+        curves = outputs["optimization_response_curves"]
+        self.assertEqual(len(channel), 2)
+        self.assertEqual(channel.loc[0, "Spend_Delta"], 40)
+        self.assertEqual(channel.loc[0, "Constraint_Min_Spend"], 70)
+        self.assertEqual(channel.loc[0, "Constraint_Max_Spend"], 130)
+        paid_a = curves.loc[curves["Channel"].eq("Google Ads")]
+        self.assertEqual(paid_a["Spend_Amount"].nunique(), len(paid_a))
+        self.assertEqual(paid_a["Is_Current"].sum(), 1)
+        self.assertEqual(paid_a["Is_Optimized"].sum(), 1)
+        self.assertFalse(
+            paid_a.loc[paid_a["Is_Optimized"], "Is_Curve_Point"].iloc[0]
+        )
+
+    def test_passes_optional_fixed_budget(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(optimization_budget=500.0)
+        )
+        _, optimize, _ = self._extract(config)
+
+        optimize.assert_called_once_with(
+            fixed_budget=True,
+            use_kpi=True,
+            use_optimal_frequency=False,
+            budget=500.0,
+        )
 
 
 if __name__ == "__main__":

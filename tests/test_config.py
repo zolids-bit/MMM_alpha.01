@@ -152,6 +152,15 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(config.n_knots, 26)
         self.assertTrue(config.aggregate_geos)
         self.assertEqual(config.optimization_csv, "optimal_budget_allocation.csv")
+        self.assertEqual(config.channel_period_summary_csv, "channel_period_summary.csv")
+        self.assertEqual(config.adstock_decay_csv, "adstock_decay.csv")
+        self.assertEqual(config.hill_curves_csv, "hill_curves.csv")
+        self.assertEqual(config.hill_media_histogram_csv, "hill_media_histogram.csv")
+        self.assertEqual(config.optimization_channel_csv, "optimization_channel.csv")
+        self.assertEqual(
+            config.optimization_response_curves_csv,
+            "optimization_response_curves.csv",
+        )
         self.assertEqual(config.optimization, OptimizationConfig())
         self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
         self.assertEqual(build_model_spec(config).knots, 26)

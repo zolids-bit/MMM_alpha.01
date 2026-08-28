@@ -271,6 +271,7 @@ class OptimizationConfig:
     target_dates: tuple[str, ...] | None = None
     target_geo: str | None = None
     locked_channels: tuple[str, ...] = field(default_factory=tuple)
+    optimization_budget: float | None = None
 
 
 @dataclass
@@ -291,7 +292,7 @@ class PipelineConfig:
     n_keep: int = 2000
     max_tree_depth: int = 10
     # Reduce weekly time-effect overparameterization (104 weeks -> 26 knots).
-    n_knots: int = 26
+    n_knots: int = None
     progress_interval_seconds: float = 30.0
     max_rhat: float = 1.1
     min_ess: float = 400
@@ -322,7 +323,13 @@ class PipelineConfig:
     decomposition_csv: str = "historical_kpi_decomposition.csv"
     mroi_csv: str = "channel_mroi.csv"
     optimization_csv: str = "optimal_budget_allocation.csv"
+    optimization_channel_csv: str = "optimization_channel.csv"
+    optimization_response_curves_csv: str = "optimization_response_curves.csv"
     diagnostics_csv: str = "model_diagnostics.csv"
+    channel_period_summary_csv: str = "channel_period_summary.csv"
+    adstock_decay_csv: str = "adstock_decay.csv"
+    hill_curves_csv: str = "hill_curves.csv"
+    hill_media_histogram_csv: str = "hill_media_histogram.csv"
 
     # Mock-data settings (demo fixture only; not a recommended channel taxonomy).
     mock_n_weeks: int = 104

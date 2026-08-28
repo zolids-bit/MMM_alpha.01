@@ -22,7 +22,7 @@ mROI, response-curve, and budget-allocation products.
    and tail ESS `> 400`.
 5. Exports baseline/channel contribution over time.
 6. Exports channel mROI at historical spend.
-7. Exports spend-response curves, Hill parameters, and diagnostics.
+7. Exports spend-response curves, Hill parameters, and fitted-media plot tables.
 8. Exports a fixed-budget allocation under optional date, geo, and lock
    constraints.
 9. Writes flat CSVs for client reporting.
@@ -328,16 +328,34 @@ and [unknown-revenue KPI](https://developers.google.com/meridian/docs/advanced-m
 
 ## Outputs
 
-Client-ready CSVs are written to `data/output/` and ignored by Git. Channel
+Client-ready numeric CSVs are written to `data/output/` and ignored by Git. Channel
 labels in those files are the configured `name` values from `DataSchema`;
 extractors read them from Meridian `InputData` and do not hardcode names.
 
-- `historical_kpi_decomposition.csv`: all five treatment families + baseline
-- `channel_mroi.csv`: paid media and paid RF only
-- `optimal_budget_allocation.csv`: paid media and paid RF only
-- `saturation_response_curves.csv`: paid media and paid RF only
-- `hill_posterior_parameters.csv`: paid, RF, organic, and organic RF
-- `model_diagnostics.csv`
+Existing product contracts remain unchanged:
+
+- `historical_kpi_decomposition.csv`: weekly date × component contribution
+- `channel_mroi.csv`: paid-channel next-dollar efficiency
+- `optimal_budget_allocation.csv`: legacy historical-versus-optimal allocation
+- `saturation_response_curves.csv`: historical spend-multiplier response grid
+- `hill_posterior_parameters.csv`: compact `ec` / `slope` posterior table
+- `model_diagnostics.csv`: R-hat / ESS delivery audit
+
+Additional visualization tables:
+
+- `channel_period_summary.csv`: full-window baseline/channel contribution,
+  spend, ROI, mROI, CPIK, and effectiveness
+- `adstock_decay.csv`: prior/posterior decay from lag 0 through `max_lag`
+- `hill_curves.csv`: posterior Hill function on Meridian's plotted media scale
+- `hill_media_histogram.csv`: observed Hill-axis distribution by channel
+- `optimization_channel.csv`: current/optimized spend and incremental KPI
+- `optimization_response_curves.csv`: scenario response curves with numeric
+  bounds and current/optimized point flags
+
+The grains are intentionally different: weekly decomposition is retained for
+area/bump charts, the historical response grid is retained for unconstrained
+spend curves, and compact Hill parameters are retained alongside Hill(x) rows.
+No CSV contains qualitative “spend more/less” labels.
 
 Mixed-family exports include `Channel_Type` or `Component_Type` so reporting
 does not infer economic semantics from a display label.
@@ -375,6 +393,7 @@ inspect intermediate objects.
 - `mmm_saturation/decomposition.py`: historical baseline/channel contribution
 - `mmm_saturation/mroi.py`: channel next-dollar efficiency at historical spend
 - `mmm_saturation/optimization.py`: constrained fixed-budget allocation
+- `mmm_saturation/media_summary.py`: period, adstock, Hill, and histogram tables
 - `mmm_saturation/saturation.py`: response-curve and Hill exports
 - `mmm_saturation/pipeline.py`: orchestration
 - `notebooks/run_saturation_curves.ipynb`: configuration and export workflow
@@ -383,5 +402,7 @@ inspect intermediate objects.
 ## Meridian references
 
 - [Run the model](https://developers.google.com/meridian/docs/user-guide/run-model)
+- [Plot media visualizations](https://developers.google.com/meridian/docs/user-guide/plot-media-visualizations)
+- [Plot optimization visualizations](https://developers.google.com/meridian/docs/user-guide/plot-optimization-visualizations)
 - [Interpret response curves](https://developers.google.com/meridian/docs/advanced-modeling/interpret-visualizations)
 - [Model debugging](https://developers.google.com/meridian/docs/advanced-modeling/model-debugging)

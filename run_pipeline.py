@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-CLI entry point: client CSV in -> contribution, mROI, optimization, and response CSVs out.
+CLI entry point: client CSV in -> numeric Meridian visualization CSVs out.
 
 Examples (with ./.venv activated):
     python run_pipeline.py --input data/input/client_data.csv
@@ -38,7 +38,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--output-dir",
         type=Path,
         default=Path("data/output"),
-        help="Directory for contribution, mROI, optimization, and response CSV exports.",
+        help="Directory for fitted-model and optimization CSV exports.",
     )
     parser.add_argument("--chains", type=int, default=4)
     parser.add_argument("--prior-draws", type=int, default=500)
@@ -104,6 +104,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Channel mROI: {results['mroi_path']}")
     print(f"Budget optimization: {results['optimization_path']}")
     print(f"Hill params: {results['hill_parameters_path']}")
+    print(f"Period summary: {results['channel_period_summary_path']}")
+    print(f"Adstock decay: {results['adstock_decay_path']}")
+    print(f"Hill curves: {results['hill_curves_path']}")
+    print(f"Hill histogram: {results['hill_media_histogram_path']}")
+    print(f"Optimization channels: {results['optimization_channel_path']}")
+    print(
+        "Optimization response curves: "
+        f"{results['optimization_response_curves_path']}"
+    )
     print(f"Diagnostics: {results['diagnostics_path']}")
     return 0
 
