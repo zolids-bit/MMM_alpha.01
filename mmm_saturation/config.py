@@ -13,6 +13,10 @@ class DataValidationError(ValueError):
     """Raised when schema or client data cannot be translated to Meridian."""
 
 
+class OptimizationConfigError(ValueError):
+    """Raised when budget-optimization knobs are inconsistent or out of range."""
+
+
 @dataclass(frozen=True)
 class MediaChannel:
     """Client column mapping for one paid-media channel."""
@@ -155,6 +159,11 @@ class DataSchema:
         )
 
     @property
+    def paid_channel_names(self) -> tuple[str, ...]:
+        """Paid media then paid RF names, matching Meridian's optimizer order."""
+        return tuple(channel.name for channel in (*self.channels, *self.rf_channels))
+
+    @property
     def media_columns(self) -> tuple[str, ...]:
         return tuple(channel.media for channel in self.channels)
 
@@ -266,11 +275,28 @@ class DataSchema:
 
 @dataclass(frozen=True)
 class OptimizationConfig:
-    """Business constraints for fixed-budget optimization scenarios."""
+    """Client knobs for Meridian ``BudgetOptimizer`` (off by default).
 
+    Two supported scenarios:
+    - ``fixed_budget=True``: same pot, reallocate within relative spend bounds.
+    - ``fixed_budget=False``: total spend may change; set exactly one of
+      ``target_roi`` or ``target_mroi`` (incremental KPI per $ when
+      ``kpi_type="non_revenue"``).
+    """
+
+    enable_optimization: bool = False
+    fixed_budget: bool = True
+    budget: float | None = None
+    target_roi: float | None = None
+    target_mroi: float | None = None
+    spend_constraint_lower: float | tuple[float, ...] | None = None
+    spend_constraint_upper: float | tuple[float, ...] | None = None
+    locked_channels: tuple[str, ...] = field(default_factory=tuple)
+    pct_of_spend: tuple[float, ...] | None = None
+    optimization_start_date: str | None = None
+    optimization_end_date: str | None = None
     target_dates: tuple[str, ...] | None = None
     target_geo: str | None = None
-    locked_channels: tuple[str, ...] = field(default_factory=tuple)
     optimization_budget: float | None = None
 
 

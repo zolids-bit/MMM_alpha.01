@@ -163,6 +163,9 @@ class DataSchemaTest(unittest.TestCase):
             "optimization_response_curves.csv",
         )
         self.assertEqual(config.optimization, OptimizationConfig())
+        self.assertFalse(config.optimization.enable_optimization)
+        self.assertTrue(config.optimization.fixed_budget)
+        self.assertEqual(config.schema.paid_channel_names, ("Google Ads", "Meta BM"))
         self.assertGreaterEqual(config.n_adapt + config.n_burnin, 2000)
         spec = build_model_spec(config)
         self.assertTrue(spec.enable_aks)
@@ -229,6 +232,26 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(model_spec.max_lag, 4)
         self.assertEqual(model_spec.knots, 13)
         self.assertFalse(model_spec.enable_aks)
+
+    def test_build_model_spec_ignores_optimization_knobs(self):
+        baseline = build_model_spec(PipelineConfig())
+        with_optimizer = build_model_spec(
+            PipelineConfig(
+                optimization=OptimizationConfig(
+                    enable_optimization=True,
+                    fixed_budget=False,
+                    target_mroi=0.5,
+                    spend_constraint_lower=0.3,
+                    locked_channels=("Google Ads",),
+                )
+            )
+        )
+
+        self.assertEqual(baseline.enable_aks, with_optimizer.enable_aks)
+        self.assertEqual(baseline.knots, with_optimizer.knots)
+        self.assertEqual(baseline.media_prior_type, with_optimizer.media_prior_type)
+        self.assertEqual(baseline.max_lag, with_optimizer.max_lag)
+        self.assertEqual(baseline.media_effects_dist, with_optimizer.media_effects_dist)
 
 
 class DiagnosticsTest(unittest.TestCase):

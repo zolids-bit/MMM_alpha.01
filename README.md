@@ -23,8 +23,9 @@ mROI, response-curve, and budget-allocation products.
 5. Exports baseline/channel contribution over time.
 6. Exports channel mROI at historical spend.
 7. Exports spend-response curves, Hill parameters, and fitted-media plot tables.
-8. Exports a fixed-budget allocation under optional date, geo, and lock
-   constraints.
+8. Optionally runs Meridian `BudgetOptimizer` after a **converged** fit
+   (`enable_optimization=True`). Off by default. Exports current vs optimized
+   spend and incremental KPI only — not yes/no spend labels.
 9. Writes flat CSVs for client reporting.
 
 Historical decomposition estimates how expected KPI is split between Meridian's
@@ -43,8 +44,34 @@ that a channel is saturating. For `kpi_type="non_revenue"`, mROI is KPI units
 per currency unit spent, not revenue ROI.
 
 The curve alone does not produce a defensible yes/no budget recommendation.
-That decision also needs the KPI value, target CPA, or minimum mROAS. Do not
+That decision also needs the KPI value, target CPA, or minimum mROI. Do not
 label a channel "spend more" until that business threshold is mapped.
+
+## Budget optimization
+
+`OptimizationConfig.enable_optimization` is **False** by default, so existing
+fits do not reallocate spend. Turn it on after the model has converged.
+
+Two client scenarios:
+
+1. **Same pot, reallocate** — `fixed_budget=True` (Meridian default). `budget=None`
+   uses historical paid total; a float sets the pot. Channels move inside
+   relative bounds (`spend_constraint_lower` / `upper`, default ±30% when you
+   set locks or explicit bounds; otherwise Meridian's defaults). Lock a paid
+   channel with `locked_channels=("Google Ads",)` so it cannot move.
+2. **May change total spend** — `fixed_budget=False` and **exactly one of**
+   `target_roi` or `target_mroi`. That is the only way the model changes overall
+   spend. For `kpi_type="non_revenue"`, those targets are incremental KPI per $,
+   not money ROAS. The pipeline passes `use_kpi=True` in that case.
+
+`spend_multipliers` remains the Hill/response grid (0–200%). It is not the
+optimizer's spend box. Organic / non-media / controls are not in the paid
+optimizer; do not invent spend for them.
+
+CLI: `python run_pipeline.py --input ... --optimize`. Other knobs stay on
+`OptimizationConfig` (or the notebook Config cell).
+
+See [Budget optimization scenarios](https://developers.google.com/meridian/docs/user-guide/budget-optimization-scenarios).
 
 ## Setup
 
@@ -343,6 +370,7 @@ Existing product contracts remain unchanged:
 - `historical_kpi_decomposition.csv`: weekly date × component contribution
 - `channel_mroi.csv`: paid-channel next-dollar efficiency
 - `optimal_budget_allocation.csv`: legacy historical-versus-optimal allocation
+  (only when `enable_optimization=True`)
 - `saturation_response_curves.csv`: historical spend-multiplier response grid
 - `hill_posterior_parameters.csv`: compact `ec` / `slope` posterior table
 - `model_diagnostics.csv`: R-hat / ESS delivery audit
@@ -354,9 +382,10 @@ Additional visualization tables:
 - `adstock_decay.csv`: prior/posterior decay from lag 0 through `max_lag`
 - `hill_curves.csv`: posterior Hill function on Meridian's plotted media scale
 - `hill_media_histogram.csv`: observed Hill-axis distribution by channel
-- `optimization_channel.csv`: current/optimized spend and incremental KPI
-- `optimization_response_curves.csv`: scenario response curves with numeric
-  bounds and current/optimized point flags
+- `optimization_channel.csv`: current vs optimized spend and incremental KPI
+  (written only when `enable_optimization=True`)
+- `optimization_response_curves.csv`: optimizer grid with current/optimized
+  flags and constraint bounds (not a copy of `saturation_response_curves.csv`)
 
 The grains are intentionally different: weekly decomposition is retained for
 area/bump charts, the historical response grid is retained for unconstrained
@@ -398,7 +427,7 @@ inspect intermediate objects.
 - `mmm_saturation/diagnostics.py`: R-hat and ESS delivery gate
 - `mmm_saturation/decomposition.py`: historical baseline/channel contribution
 - `mmm_saturation/mroi.py`: channel next-dollar efficiency at historical spend
-- `mmm_saturation/optimization.py`: constrained fixed-budget allocation
+- `mmm_saturation/optimization.py`: optional `BudgetOptimizer` (fixed or flexible)
 - `mmm_saturation/media_summary.py`: period, adstock, Hill, and histogram tables
 - `mmm_saturation/saturation.py`: response-curve and Hill exports
 - `mmm_saturation/pipeline.py`: orchestration
@@ -410,6 +439,7 @@ inspect intermediate objects.
 - [Run the model](https://developers.google.com/meridian/docs/user-guide/run-model)
 - [Set knots](https://developers.google.com/meridian/docs/advanced-modeling/setting-knots)
 - [Plot media visualizations](https://developers.google.com/meridian/docs/user-guide/plot-media-visualizations)
+- [Budget optimization scenarios](https://developers.google.com/meridian/docs/user-guide/budget-optimization-scenarios)
 - [Plot optimization visualizations](https://developers.google.com/meridian/docs/user-guide/plot-optimization-visualizations)
 - [Interpret response curves](https://developers.google.com/meridian/docs/advanced-modeling/interpret-visualizations)
 - [Model debugging](https://developers.google.com/meridian/docs/advanced-modeling/model-debugging)

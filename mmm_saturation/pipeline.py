@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mmm_saturation.config import PipelineConfig
+from mmm_saturation.config import OptimizationConfigError, PipelineConfig
 from mmm_saturation.data_loader import (
     load_meridian_input_data,
     prepare_client_dataframe,
@@ -31,6 +31,7 @@ from mmm_saturation.optimization import (
     extract_optimization_outputs,
     save_optimal_budget_allocation,
     save_optimization_visualization_tables,
+    validate_optimization_config,
 )
 from mmm_saturation.saturation import (
     extract_hill_posterior_parameters,
@@ -41,10 +42,23 @@ from mmm_saturation.saturation import (
 logger = logging.getLogger(__name__)
 
 
+def _panel_dates(df: pd.DataFrame, config: PipelineConfig) -> tuple[str, ...]:
+    return tuple(
+        pd.Timestamp(date).strftime("%Y-%m-%d")
+        for date in pd.unique(df[config.schema.date])
+    )
+
+
 def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
     """Shared core: validated dataframe -> trained model -> CSV outputs."""
     logger.info("Phase 1/9: validating client data.")
     prepared = prepare_client_dataframe(df, config)
+    if config.optimization.enable_optimization:
+        validate_optimization_config(
+            config.optimization,
+            config.schema.paid_channel_names,
+            _panel_dates(prepared, config),
+        )
     logger.info("Phase 2/9: building Meridian input data.")
     input_data = load_meridian_input_data(prepared, config)
     logger.info("Phase 3/9: training Meridian model.")
@@ -93,15 +107,35 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
         config,
     )
 
-    logger.info("Phase 9/9: extracting optimization visualization tables.")
-    optimization_outputs = extract_optimization_outputs(mmm, config)
-    optimization_df = optimization_outputs["optimization"]
-    optimization_path = save_optimal_budget_allocation(optimization_df, config)
-    optimization_visualization_paths = save_optimization_visualization_tables(
-        optimization_outputs["optimization_channel"],
-        optimization_outputs["optimization_response_curves"],
-        config,
-    )
+    optimization_df = None
+    optimization_channel = None
+    optimization_response_curves = None
+    optimization_path = None
+    optimization_visualization_paths: dict[str, Path] = {}
+    if config.optimization.enable_optimization:
+        logger.info("Phase 9/9: extracting budget optimization tables.")
+        try:
+            optimization_outputs = extract_optimization_outputs(mmm, config)
+        except OptimizationConfigError:
+            raise
+        except Exception as error:
+            raise OptimizationConfigError(
+                f"BudgetOptimizer failed ({error}). "
+                "No optimized-spend CSVs were written."
+            ) from error
+        optimization_df = optimization_outputs["optimization"]
+        optimization_channel = optimization_outputs["optimization_channel"]
+        optimization_response_curves = optimization_outputs[
+            "optimization_response_curves"
+        ]
+        optimization_path = save_optimal_budget_allocation(optimization_df, config)
+        optimization_visualization_paths = save_optimization_visualization_tables(
+            optimization_channel,
+            optimization_response_curves,
+            config,
+        )
+    else:
+        logger.info("Phase 9/9: skipping budget optimization (enable_optimization=False).")
 
     diagnostics_path = save_diagnostics(
         diagnostics_df,
@@ -115,10 +149,8 @@ def _train_and_extract(df: pd.DataFrame, config: PipelineConfig) -> dict:
         "decomposition": decomposition_df,
         "mroi": mroi_df,
         "optimization": optimization_df,
-        "optimization_channel": optimization_outputs["optimization_channel"],
-        "optimization_response_curves": optimization_outputs[
-            "optimization_response_curves"
-        ],
+        "optimization_channel": optimization_channel,
+        "optimization_response_curves": optimization_response_curves,
         "response_curves": response_curves_df,
         "hill_parameters": hill_params_df,
         "channel_period_summary": channel_period_summary_df,

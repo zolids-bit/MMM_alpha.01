@@ -3,7 +3,7 @@
 CLI entry point: client CSV in -> numeric Meridian visualization CSVs out.
 
 Examples (with ./.venv activated):
-    python run_pipeline.py --input data/input/client_data.csv
+    python run_pipeline.py --input data/input/client_data.csv --optimize
     python run_pipeline.py --mock
 """
 
@@ -14,7 +14,7 @@ import logging
 import sys
 from pathlib import Path
 
-from mmm_saturation.config import PipelineConfig
+from mmm_saturation.config import OptimizationConfig, PipelineConfig
 from mmm_saturation.pipeline import run_from_client_csv, run_mock_pipeline
 
 
@@ -71,6 +71,14 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Force CPU even if a GPU is visible.",
     )
+    parser.add_argument(
+        "--optimize",
+        action="store_true",
+        help=(
+            "After a converged fit, run Meridian BudgetOptimizer and write "
+            "current vs optimized spend CSVs. Off by default."
+        ),
+    )
     return parser
 
 
@@ -96,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         progress_interval_seconds=args.progress_interval,
         prefer_gpu=not args.cpu,
         require_gpu=args.require_gpu,
+        optimization=OptimizationConfig(enable_optimization=args.optimize),
     )
 
     if args.mock:
@@ -110,17 +119,20 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Spend response: {results['response_curves_path']}")
     print(f"Contribution decomposition: {results['decomposition_path']}")
     print(f"Channel mROI: {results['mroi_path']}")
-    print(f"Budget optimization: {results['optimization_path']}")
+    if results.get("optimization_path"):
+        print(f"Budget optimization: {results['optimization_path']}")
+        print(f"Optimization channels: {results['optimization_channel_path']}")
+        print(
+            "Optimization response curves: "
+            f"{results['optimization_response_curves_path']}"
+        )
+    else:
+        print("Budget optimization: skipped (pass --optimize to enable)")
     print(f"Hill params: {results['hill_parameters_path']}")
     print(f"Period summary: {results['channel_period_summary_path']}")
     print(f"Adstock decay: {results['adstock_decay_path']}")
     print(f"Hill curves: {results['hill_curves_path']}")
     print(f"Hill histogram: {results['hill_media_histogram_path']}")
-    print(f"Optimization channels: {results['optimization_channel_path']}")
-    print(
-        "Optimization response curves: "
-        f"{results['optimization_response_curves_path']}"
-    )
     print(f"Diagnostics: {results['diagnostics_path']}")
     return 0
 

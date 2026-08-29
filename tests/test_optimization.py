@@ -7,11 +7,14 @@ from unittest.mock import MagicMock, call, patch
 import pandas as pd
 import xarray as xr
 
-from mmm_saturation.config import OptimizationConfig, PipelineConfig
+from mmm_saturation.config import OptimizationConfig, OptimizationConfigError, PipelineConfig
 from mmm_saturation.optimization import (
+    CHANNEL_OUTPUT_COLUMNS,
     extract_optimal_budget_allocation,
     extract_optimization_outputs,
     save_optimal_budget_allocation,
+    spend_constraint_vectors,
+    validate_optimization_config,
 )
 
 
@@ -245,6 +248,19 @@ class BudgetOptimizationTest(unittest.TestCase):
         self.assertFalse(
             paid_a.loc[paid_a["Is_Optimized"], "Is_Curve_Point"].iloc[0]
         )
+        for column in (
+            "Channel",
+            "Spend_Current",
+            "Spend_Optimized",
+            "Spend_Delta",
+            "Pct_Budget_Current",
+            "Pct_Budget_Optimized",
+            "Incremental_KPI_Current",
+            "Incremental_KPI_Optimized",
+            "Incremental_KPI_Delta",
+        ):
+            self.assertIn(column, channel.columns)
+        self.assertEqual(list(channel.columns), list(CHANNEL_OUTPUT_COLUMNS))
 
     def test_passes_optional_fixed_budget(self):
         config = PipelineConfig(
@@ -257,6 +273,120 @@ class BudgetOptimizationTest(unittest.TestCase):
             use_kpi=True,
             use_optimal_frequency=False,
             budget=500.0,
+        )
+
+    def test_budget_alias_maps_to_optimize(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(budget=250.0)
+        )
+        _, optimize, _ = self._extract(config)
+
+        optimize.assert_called_once_with(
+            fixed_budget=True,
+            use_kpi=True,
+            use_optimal_frequency=False,
+            budget=250.0,
+        )
+
+    def test_passes_flexible_target_mroi(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(
+                fixed_budget=False,
+                target_mroi=0.4,
+            )
+        )
+        _, optimize, _ = self._extract(config)
+
+        optimize.assert_called_once_with(
+            fixed_budget=False,
+            use_kpi=True,
+            use_optimal_frequency=False,
+            target_mroi=0.4,
+        )
+
+    def test_flexible_missing_target_raises(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "target_roi or target_mroi"):
+            validate_optimization_config(
+                OptimizationConfig(fixed_budget=False),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_both_targets_raise(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "only one"):
+            validate_optimization_config(
+                OptimizationConfig(
+                    fixed_budget=False,
+                    target_roi=1.2,
+                    target_mroi=0.4,
+                ),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_targets_with_fixed_budget_raise(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "fixed_budget=False"):
+            validate_optimization_config(
+                OptimizationConfig(fixed_budget=True, target_mroi=0.4),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_unknown_locked_channel_raises(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "locked_channels"):
+            validate_optimization_config(
+                OptimizationConfig(locked_channels=("TikTok",)),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_spend_constraint_lower_must_be_unit_interval(self):
+        with self.assertRaisesRegex(OptimizationConfigError, r"\[0, 1\]"):
+            validate_optimization_config(
+                OptimizationConfig(spend_constraint_lower=1.5),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_pct_of_spend_must_sum_to_one(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "sum to 1"):
+            validate_optimization_config(
+                OptimizationConfig(pct_of_spend=(0.5, 0.6)),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_constraint_tuple_length_must_match_paid_channels(self):
+        with self.assertRaisesRegex(OptimizationConfigError, "spend_constraint_lower"):
+            validate_optimization_config(
+                OptimizationConfig(spend_constraint_lower=(0.3,)),
+                ("Google Ads", "Meta BM"),
+            )
+
+    def test_lock_first_channel_zeros_its_bounds(self):
+        lower, upper = spend_constraint_vectors(
+            ("Google Ads", "Meta BM"),
+            OptimizationConfig(locked_channels=("Google Ads",)),
+        )
+
+        self.assertEqual(lower, [0.0, 0.3])
+        self.assertEqual(upper, [0.0, 0.3])
+
+    def test_passes_explicit_dates_and_pct_of_spend(self):
+        config = PipelineConfig(
+            optimization=OptimizationConfig(
+                optimization_start_date="2024-11-04",
+                optimization_end_date="2024-12-09",
+                pct_of_spend=(0.4, 0.6),
+                spend_constraint_lower=0.3,
+                spend_constraint_upper=0.3,
+            )
+        )
+        _, optimize, _ = self._extract(config)
+
+        optimize.assert_called_once_with(
+            fixed_budget=True,
+            use_kpi=True,
+            use_optimal_frequency=False,
+            start_date="2024-11-04",
+            end_date="2024-12-09",
+            spend_constraint_lower=[0.3, 0.3],
+            spend_constraint_upper=[0.3, 0.3],
+            pct_of_spend=[0.4, 0.6],
         )
 
 

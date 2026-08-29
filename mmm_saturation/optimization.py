@@ -1,7 +1,16 @@
-"""Fixed-budget channel allocation using Meridian's optimizer."""
+"""Budget optimization using Meridian's ``BudgetOptimizer``.
+
+This stage is optional. ``OptimizationConfig.enable_optimization`` defaults to
+False so a normal fit does not reallocate spend. When enabled, after a
+converged posterior the pipeline maps client knobs onto
+``BudgetOptimizer.optimize`` and exports current vs optimized spend and
+incremental KPI. It does not label channels as spend-more / spend-less.
+"""
 
 from __future__ import annotations
 
+import math
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -10,9 +19,12 @@ from meridian.analysis import optimizer
 from meridian.model import model as meridian_model
 
 from mmm_saturation.channel_types import channel_type_by_name
-from mmm_saturation.config import PipelineConfig
+from mmm_saturation.config import OptimizationConfig, OptimizationConfigError, PipelineConfig
 
-DEFAULT_SPEND_CONSTRAINT = 0.30
+DEFAULT_FIXED_SPEND_CONSTRAINT = 0.30
+DEFAULT_FLEXIBLE_SPEND_CONSTRAINT = 1.0
+DEFAULT_SPEND_CONSTRAINT = DEFAULT_FIXED_SPEND_CONSTRAINT
+PCT_OF_SPEND_ATOL = 1e-6
 OUTPUT_COLUMNS = (
     "Optimization_Period",
     "Start_Date",
@@ -68,14 +80,186 @@ CURVE_OUTPUT_COLUMNS = (
 )
 
 
-def _optimization_windows(
-    mmm: meridian_model.Meridian,
-    target_dates: tuple[str, ...] | None,
-) -> list[tuple[str, str, str]]:
-    """Return full-history or contiguous calendar-month windows."""
-    model_dates = tuple(
+def _model_dates(mmm: meridian_model.Meridian) -> tuple[str, ...]:
+    return tuple(
         pd.Timestamp(date).strftime("%Y-%m-%d") for date in mmm.input_data.time.values
     )
+
+
+def _paid_channels(mmm: meridian_model.Meridian) -> list[str]:
+    return [str(channel) for channel in mmm.input_data.get_all_paid_channels()]
+
+
+def _resolved_budget(settings: OptimizationConfig) -> float | None:
+    if settings.budget is not None:
+        return float(settings.budget)
+    if settings.optimization_budget is not None:
+        return float(settings.optimization_budget)
+    return None
+
+
+def _default_spend_constraint(settings: OptimizationConfig) -> float:
+    if settings.fixed_budget:
+        return DEFAULT_FIXED_SPEND_CONSTRAINT
+    return DEFAULT_FLEXIBLE_SPEND_CONSTRAINT
+
+
+def _constraint_vector(
+    values: float | tuple[float, ...] | None,
+    n: int,
+    name: str,
+    *,
+    require_unit_interval: bool,
+) -> list[float] | None:
+    if values is None:
+        return None
+    if isinstance(values, (int, float)):
+        vector = [float(values)] * n
+    else:
+        vector = [float(value) for value in values]
+        if len(vector) != n:
+            raise OptimizationConfigError(
+                f"{name} length {len(vector)} does not match {n} paid channels."
+            )
+    for value in vector:
+        if require_unit_interval and not 0.0 <= value <= 1.0:
+            raise OptimizationConfigError(f"{name} must be in [0, 1], got {value}.")
+        if value < 0:
+            raise OptimizationConfigError(f"{name} must be >= 0, got {value}.")
+    return vector
+
+
+def validate_optimization_config(
+    settings: OptimizationConfig,
+    paid_channels: Sequence[str],
+    model_dates: Sequence[str] | None = None,
+) -> None:
+    """Fail loud on inconsistent optimizer knobs before MCMC or ``optimize``."""
+    paid = list(paid_channels)
+    has_roi = settings.target_roi is not None
+    has_mroi = settings.target_mroi is not None
+    if has_roi and has_mroi:
+        raise OptimizationConfigError("Set only one of target_roi or target_mroi.")
+    if settings.fixed_budget and (has_roi or has_mroi):
+        raise OptimizationConfigError(
+            "target_roi and target_mroi require fixed_budget=False."
+        )
+    if not settings.fixed_budget and not has_roi and not has_mroi:
+        raise OptimizationConfigError(
+            "fixed_budget=False requires exactly one of target_roi or target_mroi."
+        )
+
+    budget = _resolved_budget(settings)
+    if budget is not None and budget <= 0:
+        raise OptimizationConfigError("budget must be positive.")
+    if not settings.fixed_budget and budget is not None:
+        raise OptimizationConfigError("budget is only used when fixed_budget=True.")
+
+    unknown_locked = sorted(set(settings.locked_channels).difference(paid))
+    if unknown_locked:
+        raise OptimizationConfigError(
+            f"Optimization locked_channels are not paid channels: {unknown_locked}"
+        )
+
+    _constraint_vector(
+        settings.spend_constraint_lower,
+        len(paid),
+        "spend_constraint_lower",
+        require_unit_interval=True,
+    )
+    _constraint_vector(
+        settings.spend_constraint_upper,
+        len(paid),
+        "spend_constraint_upper",
+        require_unit_interval=False,
+    )
+
+    if settings.pct_of_spend is not None:
+        weights = [float(weight) for weight in settings.pct_of_spend]
+        if len(weights) != len(paid):
+            raise OptimizationConfigError(
+                f"pct_of_spend length {len(weights)} does not match "
+                f"{len(paid)} paid channels."
+            )
+        if any(weight < 0 for weight in weights):
+            raise OptimizationConfigError("pct_of_spend weights must be >= 0.")
+        if not math.isclose(sum(weights), 1.0, rel_tol=0.0, abs_tol=PCT_OF_SPEND_ATOL):
+            raise OptimizationConfigError("pct_of_spend must sum to 1.")
+
+    if (
+        settings.optimization_start_date is not None
+        or settings.optimization_end_date is not None
+    ) and settings.target_dates:
+        raise OptimizationConfigError(
+            "Set either optimization_start_date/optimization_end_date or "
+            "target_dates, not both."
+        )
+
+    if model_dates is not None:
+        dates = set(model_dates)
+        for field_name, value in (
+            ("optimization_start_date", settings.optimization_start_date),
+            ("optimization_end_date", settings.optimization_end_date),
+        ):
+            if value is not None and value not in dates:
+                raise OptimizationConfigError(
+                    f"{field_name} {value!r} is not an exact date in the panel."
+                )
+
+
+def spend_constraint_vectors(
+    paid_channels: Sequence[str],
+    settings: OptimizationConfig,
+) -> tuple[list[float], list[float]] | None:
+    """Build Meridian lower/upper relative bounds in paid-channel order.
+
+    Locked channels get L=0 and U=0. ``None`` means pass Meridian defaults
+    (0.3 fixed, 1.0 flexible).
+    """
+    paid = list(paid_channels)
+    unknown_locked = sorted(set(settings.locked_channels).difference(paid))
+    if unknown_locked:
+        raise OptimizationConfigError(
+            f"Optimization locked_channels are not paid channels: {unknown_locked}"
+        )
+    lower = _constraint_vector(
+        settings.spend_constraint_lower,
+        len(paid),
+        "spend_constraint_lower",
+        require_unit_interval=True,
+    )
+    upper = _constraint_vector(
+        settings.spend_constraint_upper,
+        len(paid),
+        "spend_constraint_upper",
+        require_unit_interval=False,
+    )
+    if lower is None and upper is None and not settings.locked_channels:
+        return None
+    default = _default_spend_constraint(settings)
+    if lower is None:
+        lower = [default] * len(paid)
+    if upper is None:
+        upper = [default] * len(paid)
+    locked = set(settings.locked_channels)
+    for index, channel in enumerate(paid):
+        if channel in locked:
+            lower[index] = 0.0
+            upper[index] = 0.0
+    return lower, upper
+
+
+def _optimization_windows(
+    mmm: meridian_model.Meridian,
+    settings: OptimizationConfig,
+) -> list[tuple[str, str, str]]:
+    """Return full-history, explicit date, or contiguous calendar-month windows."""
+    model_dates = _model_dates(mmm)
+    if settings.optimization_start_date or settings.optimization_end_date:
+        start = settings.optimization_start_date or model_dates[0]
+        end = settings.optimization_end_date or model_dates[-1]
+        return [(f"{start}_to_{end}", start, end)]
+    target_dates = settings.target_dates
     if not target_dates:
         return [("Full History", model_dates[0], model_dates[-1])]
     try:
@@ -115,20 +299,71 @@ def _selected_geos(
 
 def _spend_constraints(
     mmm: meridian_model.Meridian,
-    locked_channels: tuple[str, ...],
+    settings: OptimizationConfig,
 ) -> tuple[list[float], list[float]] | None:
     """Return channel-ordered bounds, with zero movement for locked channels."""
-    if not locked_channels:
-        return None
-    channels = [str(channel) for channel in mmm.input_data.get_all_paid_channels()]
-    unknown = sorted(set(locked_channels).difference(channels))
-    if unknown:
-        raise ValueError(f"Optimization locked_channels are not paid channels: {unknown}")
-    bounds = [
-        0.0 if channel in locked_channels else DEFAULT_SPEND_CONSTRAINT
-        for channel in channels
-    ]
-    return bounds, bounds.copy()
+    return spend_constraint_vectors(_paid_channels(mmm), settings)
+
+
+def _use_kpi(config: PipelineConfig) -> bool:
+    return config.schema.kpi_type != "revenue"
+
+
+def _call_optimize(budget_optimizer, arguments: dict):
+    try:
+        return budget_optimizer.optimize(**arguments)
+    except TypeError as error:
+        if "use_kpi" in arguments and "use_kpi" in str(error):
+            fallback = {
+                key: value for key, value in arguments.items() if key != "use_kpi"
+            }
+            return budget_optimizer.optimize(**fallback)
+        raise OptimizationConfigError(
+            "This Meridian version rejected the optimizer arguments. "
+            f"No optimized-spend CSVs were written. {error}"
+        ) from error
+    except (ImportError, AttributeError) as error:
+        raise OptimizationConfigError(
+            f"BudgetOptimizer is unavailable ({error}). "
+            "No optimized-spend CSVs were written."
+        ) from error
+
+
+def _optimize_arguments(
+    mmm: meridian_model.Meridian,
+    config: PipelineConfig,
+    start: str,
+    end: str,
+    pass_dates: bool,
+    selected_geos: list[str] | None,
+) -> dict:
+    settings = config.optimization
+    arguments = {
+        "fixed_budget": settings.fixed_budget,
+        "use_kpi": _use_kpi(config),
+        "use_optimal_frequency": False,
+    }
+    if pass_dates:
+        arguments["start_date"] = start
+        arguments["end_date"] = end
+    if selected_geos:
+        arguments["selected_geos"] = selected_geos
+    constraints = _spend_constraints(mmm, settings)
+    if constraints is not None:
+        arguments["spend_constraint_lower"], arguments["spend_constraint_upper"] = (
+            constraints
+        )
+    budget = _resolved_budget(settings)
+    if settings.fixed_budget and budget is not None:
+        arguments["budget"] = budget
+    if not settings.fixed_budget:
+        if settings.target_roi is not None:
+            arguments["target_roi"] = settings.target_roi
+        if settings.target_mroi is not None:
+            arguments["target_mroi"] = settings.target_mroi
+    if settings.pct_of_spend is not None:
+        arguments["pct_of_spend"] = list(settings.pct_of_spend)
+    return arguments
 
 
 def _mean_values(dataset, variable: str):
@@ -417,36 +652,34 @@ def _optimization_scenarios(
 ):
     """Run each configured scenario once and retain its Meridian result."""
     settings = config.optimization
-    windows = _optimization_windows(mmm, settings.target_dates)
+    paid = _paid_channels(mmm)
+    validate_optimization_config(settings, paid, _model_dates(mmm))
+    windows = _optimization_windows(mmm, settings)
     selected_geos = _selected_geos(mmm, settings.target_geo)
-    constraints = _spend_constraints(mmm, settings.locked_channels)
-    budget_optimizer = optimizer.BudgetOptimizer(mmm)
+    pass_dates = bool(
+        settings.target_dates
+        or settings.optimization_start_date
+        or settings.optimization_end_date
+    )
+    try:
+        budget_optimizer = optimizer.BudgetOptimizer(mmm)
+    except (ImportError, AttributeError) as error:
+        raise OptimizationConfigError(
+            f"BudgetOptimizer is unavailable ({error}). "
+            "No optimized-spend CSVs were written."
+        ) from error
     scenarios = []
     for period, start, end in windows:
-        arguments = {
-            "fixed_budget": True,
-            "use_kpi": True,
-            "use_optimal_frequency": False,
-        }
-        if settings.target_dates:
-            arguments.update(start_date=start, end_date=end)
-        if selected_geos:
-            arguments["selected_geos"] = selected_geos
-        if constraints:
-            arguments["spend_constraint_lower"], arguments["spend_constraint_upper"] = (
-                constraints
-            )
-        if settings.optimization_budget is not None:
-            if settings.optimization_budget <= 0:
-                raise ValueError("optimization_budget must be positive.")
-            arguments["budget"] = float(settings.optimization_budget)
+        arguments = _optimize_arguments(
+            mmm, config, start, end, pass_dates, selected_geos
+        )
         scenarios.append(
             (
                 period,
                 start,
                 end,
                 settings.target_geo or "All Geos",
-                budget_optimizer.optimize(**arguments),
+                _call_optimize(budget_optimizer, arguments),
             )
         )
     return scenarios
@@ -493,6 +726,14 @@ def extract_optimization_outputs(
         "optimization_channel": pd.concat(channel_frames, ignore_index=True),
         "optimization_response_curves": pd.concat(curve_frames, ignore_index=True),
     }
+
+
+def run_budget_optimization(
+    mmm: meridian_model.Meridian,
+    config: PipelineConfig,
+) -> dict[str, pd.DataFrame]:
+    """Run ``BudgetOptimizer.optimize`` and flatten current vs optimized tables."""
+    return extract_optimization_outputs(mmm, config)
 
 
 def save_optimal_budget_allocation(
