@@ -397,6 +397,11 @@ does not infer economic semantics from a display label.
 
 The notebook intentionally exposes each stage for debugging:
 
+- After the R-hat / ESS gate, it overlays prior vs posterior for ROI or
+  contribution, Hill `ec`, and adstock `alpha`. Shift and tighter mass usually
+  mean the data informed the estimate; overlap means a weak channel or a tight
+  prior.
+
 ```python
 input_data = load_meridian_input_data(df, config)
 mmm = train_meridian_model(input_data, config)
@@ -424,7 +429,7 @@ inspect intermediate objects.
 - `mmm_saturation/channel_types.py`: canonical output family labels
 - `mmm_saturation/model.py`: model specification and sampling
 - `mmm_saturation/device.py`: TensorFlow GPU/CPU detection before MCMC
-- `mmm_saturation/diagnostics.py`: R-hat and ESS delivery gate
+- `mmm_saturation/diagnostics.py`: R-hat and ESS delivery gate; prior vs posterior overlays
 - `mmm_saturation/decomposition.py`: historical baseline/channel contribution
 - `mmm_saturation/mroi.py`: channel next-dollar efficiency at historical spend
 - `mmm_saturation/optimization.py`: optional `BudgetOptimizer` (fixed or flexible)

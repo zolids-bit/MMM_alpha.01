@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import arviz as az
 import numpy as np
@@ -15,7 +16,12 @@ from mmm_saturation.config import (
     PipelineConfig,
     RFChannel,
 )
-from mmm_saturation.diagnostics import ConvergenceError, validate_convergence
+from mmm_saturation.diagnostics import (
+    ConvergenceError,
+    plot_prior_posterior_distributions,
+    select_prior_posterior_parameters,
+    validate_convergence,
+)
 from mmm_saturation.model import build_model_spec
 
 
@@ -278,6 +284,87 @@ class DiagnosticsTest(unittest.TestCase):
 
         with self.assertRaises(ConvergenceError):
             validate_convergence(mmm)
+
+    def test_prior_posterior_selector_keeps_roi_and_shape_drops_internals(self):
+        mmm = _mmm_with_draws(
+            "roi_m",
+            "ec_m",
+            "alpha_m",
+            "beta_gm",
+            "sigma",
+        )
+
+        self.assertEqual(
+            select_prior_posterior_parameters(mmm),
+            ["roi_m", "ec_m", "alpha_m"],
+        )
+
+    def test_prior_posterior_selector_adds_organic_contribution_family(self):
+        mmm = _mmm_with_draws(
+            "roi_m",
+            "ec_m",
+            "alpha_m",
+            "contribution_om",
+            "ec_om",
+            "alpha_om",
+        )
+
+        self.assertEqual(
+            select_prior_posterior_parameters(mmm),
+            [
+                "roi_m",
+                "contribution_om",
+                "ec_m",
+                "ec_om",
+                "alpha_m",
+                "alpha_om",
+            ],
+        )
+
+    def test_prior_posterior_selector_falls_back_to_coefficient(self):
+        mmm = _mmm_with_draws("beta_m", "ec_m", "alpha_m")
+
+        self.assertEqual(
+            select_prior_posterior_parameters(mmm),
+            ["beta_m", "ec_m", "alpha_m"],
+        )
+
+    def test_prior_posterior_selector_prefers_roi_over_coefficient(self):
+        mmm = _mmm_with_draws("roi_m", "beta_m", "ec_m")
+
+        self.assertEqual(
+            select_prior_posterior_parameters(mmm),
+            ["roi_m", "ec_m"],
+        )
+
+    @mock.patch("mmm_saturation.diagnostics.visualizer.ModelDiagnostics")
+    def test_plot_prior_posterior_distributions_uses_selected_parameters(
+        self, diagnostics_cls
+    ):
+        mmm = _mmm_with_draws("roi_m", "ec_m", "alpha_m", "sigma")
+        diagnostics = diagnostics_cls.return_value
+        diagnostics.plot_prior_and_posterior_distribution.side_effect = (
+            lambda parameter: f"chart:{parameter}"
+        )
+
+        charts = plot_prior_posterior_distributions(mmm)
+
+        self.assertEqual(
+            charts,
+            {
+                "roi_m": "chart:roi_m",
+                "ec_m": "chart:ec_m",
+                "alpha_m": "chart:alpha_m",
+            },
+        )
+        diagnostics_cls.assert_called_once_with(mmm)
+
+
+def _mmm_with_draws(*names: str):
+    draws = {name: np.random.default_rng(0).normal(size=(2, 8)) for name in names}
+    return SimpleNamespace(
+        inference_data=az.from_dict(prior=draws, posterior=draws)
+    )
 
 
 if __name__ == "__main__":
