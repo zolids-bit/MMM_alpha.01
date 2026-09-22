@@ -1,4 +1,4 @@
-google-meridian>=1.7.0
+google-meridian[schema]>=1.7.0
 numpy>=2.0.0
 pandas>=2.0.0
 xarray>=2024.1.0

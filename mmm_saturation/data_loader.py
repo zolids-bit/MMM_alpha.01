@@ -89,6 +89,11 @@ def validate_client_dataframe(df: pd.DataFrame, config: PipelineConfig) -> None:
     if df[schema.kpi].isna().any():
         raise DataValidationError(f"Column '{schema.kpi}' contains null values.")
 
+    if schema.revenue_per_kpi and df[schema.revenue_per_kpi].isna().any():
+        raise DataValidationError(
+            f"Column '{schema.revenue_per_kpi}' contains null values."
+        )
+
     non_negative_columns = (
         *schema.media_columns,
         *schema.media_spend_columns,
@@ -205,7 +210,7 @@ def load_meridian_input_data(
     schema = config.schema
     validate_client_dataframe(df, config)
     loader_df = df.rename(columns=schema.loader_rename_map())
-    coord_to_columns = load.CoordToColumns(
+    coord_kwargs = dict(
         time=schema.date,
         geo=schema.geo,
         controls=_optional_columns(schema.controls),
@@ -225,6 +230,9 @@ def load_meridian_input_data(
             [channel.name for channel in schema.non_media_channels] or None
         ),
     )
+    if schema.kpi_type == "non_revenue" and schema.revenue_per_kpi:
+        coord_kwargs["revenue_per_kpi"] = schema.revenue_per_kpi
+    coord_to_columns = load.CoordToColumns(**coord_kwargs)
 
     loader = load.DataFrameDataLoader(
         df=loader_df,

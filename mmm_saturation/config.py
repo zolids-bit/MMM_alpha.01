@@ -81,6 +81,8 @@ class DataSchema:
     population: str = "population"
     # Meridian: "non_revenue" (unit KPI) or "revenue".
     kpi_type: str = "non_revenue"
+    # Optional revenue-per-KPI column. Passed to Meridian only for non-revenue KPIs.
+    revenue_per_kpi: str | None = None
 
     controls: tuple[str, ...] = ("control_discount_rate", "control_seasonality_index")
     channels: tuple[MediaChannel, ...] = (
@@ -126,10 +128,13 @@ class DataSchema:
 
     @property
     def required_columns(self) -> tuple[str, ...]:
+        kpi_columns = (self.kpi,)
+        if self.revenue_per_kpi:
+            kpi_columns = (self.kpi, self.revenue_per_kpi)
         return (
             self.date,
             self.geo,
-            self.kpi,
+            *kpi_columns,
             *self.media_columns,
             *self.media_spend_columns,
             *self.rf_reach_columns,
@@ -336,6 +341,9 @@ class PipelineConfig:
     non_media_treatments_prior_type: str = "contribution"
     media_effects_dist: str = "log_normal"
     max_lag: int = 8
+    # "binomial" and "none" are the other legal values, as a string or per-channel dict.
+    adstock_decay_spec: str | dict[str, str] = "geometric"
+    saturation_spec: str | dict[str, str] = "hill"
     # Optional PriorDistribution. Prefer build_media_priors() for client beliefs.
     prior: Any | None = None
 
@@ -358,6 +366,13 @@ class PipelineConfig:
     adstock_decay_csv: str = "adstock_decay.csv"
     hill_curves_csv: str = "hill_curves.csv"
     hill_media_histogram_csv: str = "hill_media_histogram.csv"
+    model_health_csv: str = "model_health.csv"
+    health_card_html: str = "health_card.html"
+    predictive_accuracy_csv: str = "predictive_accuracy.csv"
+    expected_vs_actual_csv: str = "expected_vs_actual.csv"
+    nuts_divergences_csv: str = "nuts_divergences.csv"
+    mmm_binary: str = "mmm.binpb"
+    summary_html: str = "summary_output.html"
 
     # Mock-data settings (demo fixture only; not a recommended channel taxonomy).
     mock_n_weeks: int = 104

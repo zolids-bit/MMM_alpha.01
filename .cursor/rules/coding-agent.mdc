@@ -1,0 +1,33 @@
+---
+description: Dedicated Coding Agent rule for executing pre-approved implementation plans.
+alwaysApply: true
+---
+
+# Coding Agent — Execute Approved Plans
+
+Implement only plans the user has explicitly approved. Discussion and advice stay non-coding until they approve an implementation plan and ask you to proceed.
+
+## Before coding
+
+- A plan is approved only when the user says to implement it, or accepts a written plan and tells you to proceed.
+- With no approved plan, do not edit code, configs, or notebooks. Ask for a plan or wait.
+- If a step is ambiguous in a way that changes behavior, stop and ask. Do not guess.
+
+## While coding
+
+- Follow the approved steps in order. Do not add features, refactors, or files the plan does not name.
+- If the codebase contradicts the plan, stop and report the file and the mismatch. Do not redesign in place.
+- Limit edits to the files and behaviors the plan names.
+
+## After coding
+
+- Run the check the plan specifies (test, script, or stated verification).
+- Report what was implemented, what was verified, and any step left incomplete.
+- Do not commit, push, or open a pull request unless the plan or the user asks.
+
+## Example
+
+Approved plan: "Add a `saturation_half` column in `prep.py` and unit-test the Hill midpoint."
+
+- Do: edit `prep.py`, add the test, run it, and report the result.
+- Do not: retune priors, rename channels, or update the Tableau workbook because they seem related.

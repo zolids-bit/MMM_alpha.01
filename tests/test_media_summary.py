@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -110,41 +110,42 @@ class MediaSummaryExportTest(unittest.TestCase):
         self.assertEqual(result.loc[1, "Pct_of_Incremental_KPI"], 100)
         self.assertTrue(np.isnan(result.loc[2, "Effectiveness_Mean"]))
 
-    def test_adstock_decay_includes_prior_posterior_and_inclusive_lags(self):
-        self.mmm.inference_data = SimpleNamespace(
-            prior=xr.Dataset(
-                {
-                    "alpha_m": (
-                        ("chain", "draw", "media_channel"),
-                        [[[0.5], [0.5]]],
-                    )
-                },
-                coords={"media_channel": ["Paid"]},
-            ),
-            posterior=xr.Dataset(
-                {
-                    "alpha_m": (
-                        ("chain", "draw", "media_channel"),
-                        [[[0.4], [0.6]]],
-                    )
-                },
-                coords={"media_channel": ["Paid"]},
-            ),
+    def test_adstock_decay_comes_from_analyzer(self):
+        raw = pd.DataFrame(
+            {
+                "channel": ["Paid"],
+                "time_units": [1],
+                "distribution": ["posterior"],
+                "ci_hi": [0.5],
+                "ci_lo": [0.3],
+                "mean": [0.4],
+            }
         )
+        decay = MagicMock(return_value=raw)
+        analysis = SimpleNamespace(adstock_decay=decay)
 
-        result = extract_adstock_decay(
-            self.mmm,
-            PipelineConfig(max_lag=2),
-        )
+        with patch(
+            "mmm_saturation.media_summary.analyzer.Analyzer",
+            return_value=analysis,
+        ) as analyzer_cls:
+            result = extract_adstock_decay(self.mmm, PipelineConfig(max_lag=2))
 
-        self.assertEqual(result["Lag"].tolist(), [0, 1, 2])
-        self.assertEqual(result.loc[0, "Posterior_Mean"], 1)
-        self.assertGreater(
-            result.loc[0, "Posterior_Mean"],
-            result.loc[1, "Posterior_Mean"],
+        analyzer_cls.assert_called_once_with(self.mmm)
+        decay.assert_called_once_with(confidence_level=0.9)
+        self.assertEqual(
+            result.columns.tolist(),
+            [
+                "channel",
+                "time_units",
+                "distribution",
+                "mean",
+                "ci_lo",
+                "ci_hi",
+                "Channel_Type",
+            ],
         )
-        self.assertIn("Prior_CI_Lo_90", result.columns)
-        self.assertIn("Posterior_CI_Hi_90", result.columns)
+        self.assertEqual(result.loc[0, "Channel_Type"], "Paid Media")
+        self.assertEqual(result.loc[0, "mean"], 0.4)
 
     def test_hill_curve_half_saturation_and_histogram_counts(self):
         self.input_data.media = xr.DataArray(

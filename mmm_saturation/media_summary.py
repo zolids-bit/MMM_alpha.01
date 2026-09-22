@@ -15,11 +15,14 @@ from mmm_saturation.config import PipelineConfig
 
 CONFIDENCE_LEVEL = 0.90
 SUMMARY_METRICS = ("mean", "ci_lo", "ci_hi")
-ADSTOCK_FAMILIES = (
-    ("alpha_m", "media_channel", "Paid Media"),
-    ("alpha_rf", "rf_channel", "Paid RF"),
-    ("alpha_om", "organic_media_channel", "Organic Media"),
-    ("alpha_orf", "organic_rf_channel", "Organic RF"),
+_ADSTOCK_COLUMNS = (
+    "channel",
+    "time_units",
+    "distribution",
+    "mean",
+    "ci_lo",
+    "ci_hi",
+    "Channel_Type",
 )
 HILL_INPUTS = (
     ("media_channel", "media"),
@@ -279,49 +282,18 @@ def extract_adstock_decay(
     mmm: meridian_model.Meridian,
     config: PipelineConfig,
 ) -> pd.DataFrame:
-    """Return prior/posterior geometric decay at integer lags."""
-    rows: dict[tuple[str, str, int], dict[str, float | int | str]] = {}
-    lower = (1 - CONFIDENCE_LEVEL) / 2
-    for distribution_name in ("prior", "posterior"):
-        distribution = getattr(mmm.inference_data, distribution_name)
-        prefix = distribution_name.title()
-        for parameter, coordinate, channel_type in ADSTOCK_FAMILIES:
-            if parameter not in distribution:
-                continue
-            for channel in getattr(mmm.input_data, coordinate).values:
-                alpha = np.asarray(
-                    distribution[parameter].sel({coordinate: channel}).values
-                ).reshape(-1)
-                for lag in range(config.max_lag + 1):
-                    weights = np.power(alpha, lag)
-                    row = rows.setdefault(
-                        (str(channel), channel_type, lag),
-                        {
-                            "Channel": str(channel),
-                            "Channel_Type": channel_type,
-                            "Lag": lag,
-                        },
-                    )
-                    row[f"{prefix}_Mean"] = float(np.mean(weights))
-                    row[f"{prefix}_CI_Lo_90"] = float(np.quantile(weights, lower))
-                    row[f"{prefix}_CI_Hi_90"] = float(
-                        np.quantile(weights, 1 - lower)
-                    )
-    columns = [
-        "Channel",
-        "Channel_Type",
-        "Lag",
-        "Prior_Mean",
-        "Prior_CI_Lo_90",
-        "Prior_CI_Hi_90",
-        "Posterior_Mean",
-        "Posterior_CI_Lo_90",
-        "Posterior_CI_Hi_90",
-    ]
-    return pd.DataFrame(rows.values()).reindex(columns=columns).sort_values(
-        ["Channel_Type", "Channel", "Lag"],
-        ignore_index=True,
+    """Return Meridian's adstock decay table for geometric or binomial decay.
+
+    ``config`` stays in the signature so the notebook and pipeline call sites
+    do not change. The time grid comes from ``Analyzer.adstock_decay``.
+    """
+    del config
+    frame = analyzer.Analyzer(mmm).adstock_decay(confidence_level=CONFIDENCE_LEVEL)
+    frame = frame.copy()
+    frame["Channel_Type"] = frame["channel"].map(
+        channel_type_by_name(mmm.input_data)
     )
+    return frame.loc[:, list(_ADSTOCK_COLUMNS)].reset_index(drop=True)
 
 
 def _observation_count(input_data, channel: str) -> int:

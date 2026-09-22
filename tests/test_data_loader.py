@@ -149,6 +149,60 @@ class MeridianDataLoaderTest(unittest.TestCase):
         self.assertIsNone(loader_cls.call_args.kwargs["media_to_channel"])
         self.assertEqual(coord_cls.call_args.kwargs["reach"], ["rf_reach"])
 
+    def test_revenue_per_kpi_passed_only_for_non_revenue(self):
+        schema = _mixed_schema(revenue_per_kpi="value_per_kpi")
+        frame = _mixed_frame()
+        frame["value_per_kpi"] = [1.0, 1.2]
+        input_data = SimpleNamespace(
+            geo=SimpleNamespace(values=["National"]),
+            time=SimpleNamespace(values=["2024-01-01", "2024-01-08"]),
+        )
+
+        with (
+            patch("mmm_saturation.data_loader.load.CoordToColumns") as coord_cls,
+            patch("mmm_saturation.data_loader.load.DataFrameDataLoader") as loader_cls,
+        ):
+            coord_cls.return_value = SimpleNamespace()
+            loader_cls.return_value.load.return_value = input_data
+            load_meridian_input_data(frame, PipelineConfig(schema=schema))
+
+        self.assertEqual(
+            coord_cls.call_args.kwargs["revenue_per_kpi"],
+            "value_per_kpi",
+        )
+
+    def test_revenue_kpi_omits_revenue_per_kpi_argument(self):
+        schema = _mixed_schema(kpi_type="revenue", revenue_per_kpi="value_per_kpi")
+        frame = _mixed_frame()
+        frame["value_per_kpi"] = [1.0, 1.2]
+        input_data = SimpleNamespace(
+            geo=SimpleNamespace(values=["National"]),
+            time=SimpleNamespace(values=["2024-01-01", "2024-01-08"]),
+        )
+
+        with (
+            patch("mmm_saturation.data_loader.load.CoordToColumns") as coord_cls,
+            patch("mmm_saturation.data_loader.load.DataFrameDataLoader") as loader_cls,
+        ):
+            coord_cls.return_value = SimpleNamespace()
+            loader_cls.return_value.load.return_value = input_data
+            load_meridian_input_data(frame, PipelineConfig(schema=schema))
+
+        self.assertNotIn("revenue_per_kpi", coord_cls.call_args.kwargs)
+
+    def test_named_revenue_per_kpi_rejects_missing_column_and_nulls(self):
+        schema = _mixed_schema(revenue_per_kpi="value_per_kpi")
+        self.assertIn("value_per_kpi", schema.required_columns)
+        with self.assertRaises(DataValidationError):
+            validate_client_dataframe(
+                _mixed_frame(),
+                PipelineConfig(schema=schema),
+            )
+        frame = _mixed_frame()
+        frame["value_per_kpi"] = [1.0, None]
+        with self.assertRaises(DataValidationError):
+            validate_client_dataframe(frame, PipelineConfig(schema=schema))
+
     def test_rejects_non_paid_only_and_cross_family_name_duplicates(self):
         frame = _mixed_frame()
         with self.assertRaises(DataValidationError):

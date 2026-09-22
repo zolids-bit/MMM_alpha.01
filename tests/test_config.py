@@ -259,6 +259,31 @@ class DataSchemaTest(unittest.TestCase):
         self.assertEqual(baseline.max_lag, with_optimizer.max_lag)
         self.assertEqual(baseline.media_effects_dist, with_optimizer.media_effects_dist)
 
+    def test_build_model_spec_defaults_to_geometric_hill(self):
+        model_spec = build_model_spec(PipelineConfig())
+
+        self.assertEqual(model_spec.adstock_decay_spec, "geometric")
+        self.assertEqual(model_spec.saturation_spec, "hill")
+
+    def test_build_model_spec_passes_binomial_and_none(self):
+        saturation = {"Google Ads": "none", "Meta BM": "hill"}
+        model_spec = build_model_spec(
+            PipelineConfig(
+                adstock_decay_spec="binomial",
+                saturation_spec=saturation,
+            )
+        )
+
+        self.assertEqual(model_spec.adstock_decay_spec, "binomial")
+        self.assertEqual(model_spec.saturation_spec, saturation)
+
+    def test_build_model_spec_rejects_illegal_decay_before_model_spec(self):
+        with mock.patch("mmm_saturation.model.spec.ModelSpec") as model_spec:
+            with self.assertRaises(DataValidationError):
+                build_model_spec(PipelineConfig(adstock_decay_spec="weibull"))
+
+        model_spec.assert_not_called()
+
 
 class DiagnosticsTest(unittest.TestCase):
     def test_convergence_gate_accepts_well_mixed_draws(self):
