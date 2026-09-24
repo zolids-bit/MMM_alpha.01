@@ -361,6 +361,7 @@ class PipelineConfig:
     optimization_csv: str = "optimal_budget_allocation.csv"
     optimization_channel_csv: str = "optimization_channel.csv"
     optimization_response_curves_csv: str = "optimization_response_curves.csv"
+    optimization_summary_html: str = "optimization_summary.html"
     diagnostics_csv: str = "model_diagnostics.csv"
     channel_period_summary_csv: str = "channel_period_summary.csv"
     adstock_decay_csv: str = "adstock_decay.csv"

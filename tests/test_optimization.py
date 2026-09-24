@@ -68,6 +68,7 @@ class BudgetOptimizationTest(unittest.TestCase):
         return SimpleNamespace(
             nonoptimized_data=self.historical,
             optimized_data=self.optimal,
+            output_optimization_summary=MagicMock(),
         )
 
     def _visual_results(self):
@@ -97,6 +98,7 @@ class BudgetOptimizationTest(unittest.TestCase):
             spend_ratio=[1.0, 1.0],
             spend_bounds=([0.7, 0.7], [1.3, 1.3]),
             get_response_curves=MagicMock(return_value=response),
+            output_optimization_summary=MagicMock(),
         )
 
     def _extract(self, config, side_effect=None):
@@ -227,13 +229,23 @@ class BudgetOptimizationTest(unittest.TestCase):
     def test_extracts_channel_and_flagged_response_outputs_once(self):
         results = self._visual_results()
         optimize = MagicMock(return_value=results)
-        with patch(
-            "mmm_saturation.optimization.optimizer.BudgetOptimizer",
-            return_value=SimpleNamespace(optimize=optimize),
-        ):
-            outputs = extract_optimization_outputs(self.mmm, PipelineConfig())
+        with tempfile.TemporaryDirectory() as directory:
+            config = PipelineConfig(output_dir=Path(directory))
+            with patch(
+                "mmm_saturation.optimization.optimizer.BudgetOptimizer",
+                return_value=SimpleNamespace(optimize=optimize),
+            ):
+                outputs = extract_optimization_outputs(self.mmm, config)
 
         optimize.assert_called_once()
+        results.output_optimization_summary.assert_called_once_with(
+            "optimization_summary.html",
+            str(config.output_dir),
+        )
+        self.assertEqual(
+            outputs["optimization_summary_paths"],
+            [config.output_dir / "optimization_summary.html"],
+        )
         results.get_response_curves.assert_called_once_with()
         channel = outputs["optimization_channel"]
         curves = outputs["optimization_response_curves"]
@@ -261,6 +273,47 @@ class BudgetOptimizationTest(unittest.TestCase):
         ):
             self.assertIn(column, channel.columns)
         self.assertEqual(list(channel.columns), list(CHANNEL_OUTPUT_COLUMNS))
+
+    def test_multiple_windows_write_one_summary_per_result(self):
+        first = self._visual_results()
+        second = self._visual_results()
+        optimize = MagicMock(side_effect=[first, second])
+        config = PipelineConfig(
+            optimization=OptimizationConfig(
+                target_dates=(
+                    "2024-11-04",
+                    "2024-11-11",
+                    "2024-11-18",
+                    "2024-11-25",
+                    "2024-12-02",
+                    "2024-12-09",
+                )
+            )
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            config.output_dir = Path(directory)
+            with patch(
+                "mmm_saturation.optimization.optimizer.BudgetOptimizer",
+                return_value=SimpleNamespace(optimize=optimize),
+            ):
+                outputs = extract_optimization_outputs(self.mmm, config)
+
+        self.assertEqual(optimize.call_count, 2)
+        first.output_optimization_summary.assert_called_once_with(
+            "optimization_summary_2024-11.html",
+            str(config.output_dir),
+        )
+        second.output_optimization_summary.assert_called_once_with(
+            "optimization_summary_2024-12.html",
+            str(config.output_dir),
+        )
+        self.assertEqual(
+            outputs["optimization_summary_paths"],
+            [
+                config.output_dir / "optimization_summary_2024-11.html",
+                config.output_dir / "optimization_summary_2024-12.html",
+            ],
+        )
 
     def test_passes_optional_fixed_budget(self):
         config = PipelineConfig(

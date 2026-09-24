@@ -646,6 +646,29 @@ def _curve_frame(
     )
 
 
+def _optimization_summary_filename(config: PipelineConfig, period: str, count: int) -> str:
+    """One window keeps the configured name. Extra windows add the period label."""
+    filename = config.optimization_summary_html
+    if count == 1:
+        return filename
+    path = Path(filename)
+    label = period.replace(" ", "_")
+    return f"{path.stem}_{label}{path.suffix or '.html'}"
+
+
+def _write_optimization_summary(
+    results,
+    config: PipelineConfig,
+    period: str,
+    count: int,
+) -> Path:
+    """Write Meridian's MMM Optimization Report from this optimize() result."""
+    filename = _optimization_summary_filename(config, period, count)
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    results.output_optimization_summary(filename, str(config.output_dir))
+    return config.output_dir / filename
+
+
 def _optimization_scenarios(
     mmm: meridian_model.Meridian,
     config: PipelineConfig,
@@ -669,9 +692,14 @@ def _optimization_scenarios(
             "No optimized-spend CSVs were written."
         ) from error
     scenarios = []
+    summary_paths = []
     for period, start, end in windows:
         arguments = _optimize_arguments(
             mmm, config, start, end, pass_dates, selected_geos
+        )
+        results = _call_optimize(budget_optimizer, arguments)
+        summary_paths.append(
+            _write_optimization_summary(results, config, period, len(windows))
         )
         scenarios.append(
             (
@@ -679,10 +707,10 @@ def _optimization_scenarios(
                 start,
                 end,
                 settings.target_geo or "All Geos",
-                _call_optimize(budget_optimizer, arguments),
+                results,
             )
         )
-    return scenarios
+    return scenarios, summary_paths
 
 
 def extract_optimal_budget_allocation(
@@ -691,12 +719,11 @@ def extract_optimal_budget_allocation(
 ) -> pd.DataFrame:
     """Return monthly KPI-maximizing reallocations under business constraints."""
     channel_types = channel_type_by_name(mmm.input_data)
+    scenarios, _summary_paths = _optimization_scenarios(mmm, config)
     return pd.concat(
         [
             _allocation_frame(results, period, start, end, geo, channel_types)
-            for period, start, end, geo, results in _optimization_scenarios(
-                mmm, config
-            )
+            for period, start, end, geo, results in scenarios
         ],
         ignore_index=True,
     )
@@ -708,10 +735,11 @@ def extract_optimization_outputs(
 ) -> dict[str, pd.DataFrame]:
     """Return legacy allocation plus channel and response-curve BI tables."""
     channel_types = channel_type_by_name(mmm.input_data)
+    scenarios, summary_paths = _optimization_scenarios(mmm, config)
     legacy_frames = []
     channel_frames = []
     curve_frames = []
-    for period, start, end, geo, results in _optimization_scenarios(mmm, config):
+    for period, start, end, geo, results in scenarios:
         legacy_frames.append(
             _allocation_frame(results, period, start, end, geo, channel_types)
         )
@@ -725,6 +753,7 @@ def extract_optimization_outputs(
         "optimization": pd.concat(legacy_frames, ignore_index=True),
         "optimization_channel": pd.concat(channel_frames, ignore_index=True),
         "optimization_response_curves": pd.concat(curve_frames, ignore_index=True),
+        "optimization_summary_paths": summary_paths,
     }
 
 
