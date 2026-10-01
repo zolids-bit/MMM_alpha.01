@@ -81,8 +81,10 @@ CURVE_OUTPUT_COLUMNS = (
 
 
 def _model_dates(mmm: meridian_model.Meridian) -> tuple[str, ...]:
+    # Meridian's time coordinate is numpy.str_. Timestamp() rejects that scalar.
     return tuple(
-        pd.Timestamp(date).strftime("%Y-%m-%d") for date in mmm.input_data.time.values
+        pd.Timestamp(str(date)).strftime("%Y-%m-%d")
+        for date in mmm.input_data.time.values
     )
 
 

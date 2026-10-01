@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 
@@ -22,14 +23,17 @@ class BudgetOptimizationTest(unittest.TestCase):
     def setUp(self):
         self.input_data = SimpleNamespace(
             time=SimpleNamespace(
-                values=[
-                    "2024-11-04",
-                    "2024-11-11",
-                    "2024-11-18",
-                    "2024-11-25",
-                    "2024-12-02",
-                    "2024-12-09",
-                ]
+                values=np.array(
+                    [
+                        "2024-11-04",
+                        "2024-11-11",
+                        "2024-11-18",
+                        "2024-11-25",
+                        "2024-12-02",
+                        "2024-12-09",
+                    ],
+                    dtype=str,
+                )
             ),
             geo=SimpleNamespace(values=["Jakarta", "Bali"]),
             media_channel=SimpleNamespace(values=["Google Ads"]),
